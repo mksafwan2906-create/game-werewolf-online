@@ -1,0 +1,117 @@
+{
+  "version": 3,
+  "users": [
+    {
+      "id": "e1bfa022-0408-4d56-b960-fff321ee9042",
+      "fullName": "MUHAMMAD KHAIRUL SAFWAN",
+      "username": "MKS2906",
+      "usernameLower": "mks2906",
+      "passwordHash": "scrypt$103228b851a8bde95b2ca5fc1362f909$00e1c6126222daceb9cf90dd6ad78374f76188f13453d9135f7143e1de8c55ba17c98d14ac5222483f91cc62864ffe105be057b0796e150e9cfa7091f708a336",
+      "createdAt": "2026-12-30T13:36:35.822Z",
+      "totalGames": 4,
+      "wins": 3,
+      "losses": 1,
+      "stars": 16,
+      "diamonds": 0,
+      "earnedDiamonds": 0,
+      "paidDiamonds": 0,
+      "adsTickets": 0,
+      "inventory": {
+        "directionArrow": 2,
+        "wordClue": 2
+      },
+      "roleCharacters": {
+        "PEMBUNUH": {
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        },
+        "DOKTOR": {
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        },
+        "DETEKTIF": {
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        },
+        "PERAMAL": {
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        },
+        "VILLAGER": {
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        },
+        "JOKER": {
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        }
+      },
+      "ownedAvatars": [
+        "classic_0",
+        "classic_1",
+        "classic_2",
+        "classic_3"
+      ],
+      "selectedAvatarId": "classic_0",
+      "starterGiftGranted": true,
+      "starterGiftVersion": 1,
+      "dailyClaims": {
+        "dayKey": "2026-12-30",
+        "starFreeClaimed": false,
+        "starAdClaimed": false,
+        "rareBoxFreeClaimed": false,
+        "goodBoxFreeClaimed": false
+      },
+      "goodBoxFactProgress": 0,
+      "goodBoxFactUsedIds": [],
+      "recentFactIds": [],
+      "factRewardSessions": [],
+      "lastWheelSpinAt": null,
+      "processedGameIds": [],
+      "idempotencyKeys": [],
+      "transactions": [
+        {
+          "id": "3543a991-d710-448a-9606-d7a88d93ff42",
+          "type": "STARTER_GIFT",
+          "description": "Hadiah permulaan pemain: +10 Star, +2 Direction Arrow, +2 Word Clue, dan 6 kad Basic Role.",
+          "deltas": {
+            "stars": 10,
+            "diamonds": 0,
+            "adsTickets": 0
+          },
+          "createdAt": "2026-12-30T15:01:15.554Z"
+        }
+      ],
+      "winsByTeam": {
+        "good": 2,
+        "evil": 1,
+        "neutral": 0
+      },
+      "unlockedAchievements": {},
+      "hasSeenIntroTutorial": true,
+      "hasSeenGuidebook": true,
+      "settings": {
+        "theme": "ashen-gold",
+        "musicEnabled": true,
+        "musicVolume": 100,
+        "sfxEnabled": true,
+        "sfxVolume": 75,
+        "displayMode": "compact"
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "tokenHash": "4e1246c88d2b025a40b7c5512ba5b708e20b6919b0ea8ee36150f15b548acaee",
+      "userId": "e1bfa022-0408-4d56-b960-fff321ee9042",
+      "createdAt": "2026-12-30T13:36:35.823Z",
+      "expiresAt": "2027-01-06T13:36:35.823Z"
+    }
+  ]
+}

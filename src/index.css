@@ -1,0 +1,199 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+  /* Default theme: Obsidian Crimson */
+  --bg-canvas: #09090e;
+  --bg-surface: #13131b;
+  --bg-surface-elevated: #1b1b26;
+  --border-subtle: rgba(242, 238, 231, 0.1);
+  --border-strong: rgba(200, 162, 74, 0.35);
+
+  --text-primary: #f2eee7;
+  --text-secondary: #b5afc0;
+  --text-muted: #827c8f;
+
+  --accent-primary: #c8a24a;
+  --accent-primary-hover: #ddb964;
+  --accent-danger: #b91c1c;
+  --accent-danger-soft: #dc2626;
+  --accent-mystic: #7c3aed;
+  --fog-tint: rgba(139, 32, 32, 0.14);
+  --moon-glow: rgba(185, 28, 28, 0.3);
+}
+
+[data-theme="moonlit-violet"] {
+  --bg-canvas: #090812;
+  --bg-surface: #131122;
+  --bg-surface-elevated: #1b1830;
+  --border-subtle: rgba(226, 220, 245, 0.11);
+  --border-strong: rgba(139, 92, 246, 0.45);
+
+  --text-primary: #f1eef9;
+  --text-secondary: #b8b0cf;
+  --text-muted: #857c9e;
+
+  --accent-primary: #a78bfa;
+  --accent-primary-hover: #c4b5fd;
+  --accent-danger: #be123c;
+  --accent-danger-soft: #e11d48;
+  --accent-mystic: #6d28d9;
+  --fog-tint: rgba(109, 40, 217, 0.18);
+  --moon-glow: rgba(139, 92, 246, 0.35);
+}
+
+[data-theme="ashen-gold"] {
+  --bg-canvas: #0c0c0d;
+  --bg-surface: #171619;
+  --bg-surface-elevated: #211f24;
+  --border-subtle: rgba(235, 224, 198, 0.11);
+  --border-strong: rgba(212, 175, 55, 0.42);
+
+  --text-primary: #f5f0e6;
+  --text-secondary: #bcb4a6;
+  --text-muted: #8a8275;
+
+  --accent-primary: #d4af37;
+  --accent-primary-hover: #e5c65c;
+  --accent-danger: #9f1239;
+  --accent-danger-soft: #be123c;
+  --accent-mystic: #6d28d9;
+  --fog-tint: rgba(200, 162, 74, 0.11);
+  --moon-glow: rgba(212, 175, 55, 0.28);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.02);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 162, 74, 0.45);
+}
+
+/* Compositor-only atmospheric keyframes */
+@keyframes mistDrift {
+  0% {
+    transform: translate3d(-4%, 0, 0) scale(1.05);
+    opacity: 0.32;
+  }
+  50% {
+    transform: translate3d(4%, -1.5%, 0) scale(1.1);
+    opacity: 0.48;
+  }
+  100% {
+    transform: translate3d(-4%, 0, 0) scale(1.05);
+    opacity: 0.32;
+  }
+}
+
+@keyframes moonPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.9;
+  }
+}
+
+@keyframes riseFade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes slowSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes confettiFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--confetti-drift, 24px), 108vh, 0) rotate(720deg);
+    opacity: 0;
+  }
+}
+
+.animate-mist {
+  animation: mistDrift 22s ease-in-out infinite;
+}
+
+.animate-moon-glow {
+  animation: moonPulse 6s ease-in-out infinite;
+}
+
+.animate-rise-fade {
+  animation: riseFade 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-slow-spin {
+  animation: slowSpin 38s linear infinite;
+}
+
+.animate-confetti {
+  animation: confettiFall var(--confetti-dur, 4.2s) linear var(--confetti-delay, 0s) infinite;
+}
+
+/* Compact mode reduces fog motion and tightens spacing */
+[data-display="compact"] .ambient-fog {
+  display: none;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .animate-mist,
+  .animate-moon-glow,
+  .animate-rise-fade,
+  .animate-slow-spin,
+  .animate-confetti {
+    animation: none !important;
+  }
+}
