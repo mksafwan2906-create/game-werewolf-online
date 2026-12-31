@@ -30,20 +30,26 @@ import {
   usePowerUpInGame,
 } from './server/gameEngine.ts';
 import {
+  activateStarPlanPrototype,
   authenticateUser,
   buyAvatar,
   buyPowerUp,
   cancelFactRewardSession,
   claimDailyStar,
+  claimDailyTask,
+  claimDiamondBonusTicket,
   claimFactRewardSession,
   createSessionToken,
   createUser,
   equipAvatar,
+  getStarPlanPrototypeStatus,
   getUserByToken,
   markUserTutorialSeen,
   openRewardBox,
   purchaseShopPackage,
+  recordUserHeartbeat,
   revokeSessionToken,
+  selectFreePlan,
   spinLuckyWheel,
   startFactRewardSession,
   submitModerationAppeal,
@@ -245,11 +251,25 @@ async function startServer(): Promise<void> {
       sfxVolume: body?.sfxVolume,
       displayMode: body?.displayMode,
     });
+    if (!updated.ok) {
+      res.status(updated.status).json({ error: updated.error });
+      return;
+    }
+    res.json({ user: toPublicProfile(updated.user) });
+  });
+
+  app.post('/api/profile/heartbeat', requireAuth, (req: AuthedRequest, res: Response) => {
+    const updated = recordUserHeartbeat(req.authUser!.id);
     if (!updated) {
       res.status(404).json({ error: 'Akaun tidak ditemui.' });
       return;
     }
-    res.json({ user: toPublicProfile(updated) });
+    res.json({
+      totalPlaytimeSeconds: updated.totalPlaytimeSeconds,
+      activeDaysCount: updated.activeDays.length,
+      activeDays: updated.activeDays,
+      playtimeByDay: updated.playtimeByDay,
+    });
   });
 
   app.post('/api/profile/tutorial', requireAuth, (req: AuthedRequest, res: Response) => {
@@ -265,6 +285,54 @@ async function startServer(): Promise<void> {
       return;
     }
     res.json({ user: toPublicProfile(updated) });
+  });
+
+  // --- PELAN & AKSES PROTOTAIP ---
+  app.get('/api/plan/status', requireAuth, (_req: AuthedRequest, res: Response) => {
+    res.json(getStarPlanPrototypeStatus());
+  });
+
+  app.post('/api/plan/select-free', requireAuth, (req: AuthedRequest, res: Response) => {
+    const updated = selectFreePlan(req.authUser!.id);
+    if (!updated) {
+      res.status(404).json({ error: 'Akaun tidak ditemui.' });
+      return;
+    }
+    res.json({ user: toPublicProfile(updated) });
+  });
+
+  app.post('/api/plan/activate-prototype', requireAuth, (req: AuthedRequest, res: Response) => {
+    const code = typeof req.body?.code === 'string' ? req.body.code : '';
+    const outcome = activateStarPlanPrototype(req.authUser!.id, code);
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+    res.json({
+      message: outcome.message,
+      alreadyActive: outcome.alreadyActive,
+      user: toPublicProfile(outcome.user),
+    });
+  });
+
+  // --- TUGASAN HARIAN ---
+  app.post('/api/tasks/claim', requireAuth, (req: AuthedRequest, res: Response) => {
+    const taskId = typeof req.body?.taskId === 'string' ? req.body.taskId.trim() : '';
+    const outcome = claimDailyTask(req.authUser!.id, taskId, extractIdempotencyKey(req));
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+    res.json({ message: outcome.message, user: toPublicProfile(outcome.user) });
+  });
+
+  app.post('/api/tasks/diamond-bonus', requireAuth, (req: AuthedRequest, res: Response) => {
+    const outcome = claimDiamondBonusTicket(req.authUser!.id, extractIdempotencyKey(req));
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+    res.json({ message: outcome.message, user: toPublicProfile(outcome.user) });
   });
 
   // --- ECONOMY ROUTES (SERVER-AUTHORITATIVE & ANTI-CHEAT) ---
@@ -318,7 +386,12 @@ async function startServer(): Promise<void> {
   // --- 30-SECOND FACT REWARD ROUTES (SERVER-VALIDATED) ---
   app.post('/api/fact-reward/start', requireAuth, (req: AuthedRequest, res: Response) => {
     const purpose = req.body?.purpose;
-    if (purpose !== 'DAILY_STAR' && purpose !== 'RARE_BOX' && purpose !== 'GOOD_BOX') {
+    if (
+      purpose !== 'DAILY_STAR' &&
+      purpose !== 'RARE_BOX' &&
+      purpose !== 'GOOD_BOX' &&
+      purpose !== 'LUCKY_WHEEL'
+    ) {
       res.status(400).json({ error: 'Tujuan sesi Fact Reward tidak sah.' });
       return;
     }
@@ -359,7 +432,10 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/wheel/spin', requireAuth, (req: AuthedRequest, res: Response) => {
-    const outcome = spinLuckyWheel(req.authUser!.id, extractIdempotencyKey(req));
+    const rawMethod = req.body?.method;
+    const method: 'FREE' | 'BONUS' | 'ADS_TICKET' =
+      rawMethod === 'BONUS' || rawMethod === 'ADS_TICKET' ? rawMethod : 'FREE';
+    const outcome = spinLuckyWheel(req.authUser!.id, method, extractIdempotencyKey(req));
     if (!outcome.ok) {
       res.status(outcome.status).json({ error: outcome.error });
       return;
@@ -376,6 +452,7 @@ async function startServer(): Promise<void> {
     }
     if (
       method !== 'FREE' &&
+      method !== 'BONUS' &&
       method !== 'DIAMOND' &&
       method !== 'ADS_TICKET' &&
       method !== 'FACT_REWARD'

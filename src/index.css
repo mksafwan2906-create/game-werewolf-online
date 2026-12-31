@@ -65,6 +65,66 @@
   --moon-glow: rgba(212, 175, 55, 0.28);
 }
 
+[data-theme="star-eclipse"] {
+  --bg-canvas: #0b0812;
+  --bg-surface: #171224;
+  --bg-surface-elevated: #221a33;
+  --border-subtle: rgba(250, 204, 21, 0.16);
+  --border-strong: rgba(250, 204, 21, 0.52);
+
+  --text-primary: #faf5e8;
+  --text-secondary: #cdc2d9;
+  --text-muted: #988ca8;
+
+  --accent-primary: #facc15;
+  --accent-primary-hover: #fde047;
+  --accent-danger: #be123c;
+  --accent-danger-soft: #e11d48;
+  --accent-mystic: #a855f7;
+  --fog-tint: rgba(234, 179, 8, 0.14);
+  --moon-glow: rgba(250, 204, 21, 0.34);
+}
+
+[data-theme="astral-throne"] {
+  --bg-canvas: #060916;
+  --bg-surface: #10162d;
+  --bg-surface-elevated: #172040;
+  --border-subtle: rgba(186, 208, 255, 0.14);
+  --border-strong: rgba(234, 179, 8, 0.48);
+
+  --text-primary: #f3f6ff;
+  --text-secondary: #b7c4e0;
+  --text-muted: #8292b5;
+
+  --accent-primary: #eab308;
+  --accent-primary-hover: #facc15;
+  --accent-danger: #be123c;
+  --accent-danger-soft: #e11d48;
+  --accent-mystic: #60a5fa;
+  --fog-tint: rgba(96, 165, 250, 0.14);
+  --moon-glow: rgba(234, 179, 8, 0.28);
+}
+
+[data-theme="crimson-sovereign"] {
+  --bg-canvas: #0f0508;
+  --bg-surface: #1c0b11;
+  --bg-surface-elevated: #281019;
+  --border-subtle: rgba(245, 158, 11, 0.16);
+  --border-strong: rgba(245, 158, 11, 0.52);
+
+  --text-primary: #fdf3f0;
+  --text-secondary: #d4b8ba;
+  --text-muted: #9e8185;
+
+  --accent-primary: #f59e0b;
+  --accent-primary-hover: #fbbf24;
+  --accent-danger: #dc2626;
+  --accent-danger-soft: #ef4444;
+  --accent-mystic: #f43f5e;
+  --fog-tint: rgba(220, 38, 38, 0.18);
+  --moon-glow: rgba(245, 158, 11, 0.3);
+}
+
 html,
 body,
 #root {

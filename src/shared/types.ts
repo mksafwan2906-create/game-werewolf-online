@@ -12,7 +12,13 @@ export type TeamId = 'GOOD' | 'EVIL' | 'NEUTRAL';
 
 export type DifficultyId = 'EASY' | 'NORMAL' | 'HARD';
 
-export type ThemeId = 'obsidian-crimson' | 'moonlit-violet' | 'ashen-gold';
+export type ThemeId =
+  | 'obsidian-crimson'
+  | 'moonlit-violet'
+  | 'ashen-gold'
+  | 'star-eclipse'
+  | 'astral-throne'
+  | 'crimson-sovereign';
 
 export type DisplayMode = 'full' | 'compact';
 
@@ -54,30 +60,83 @@ export interface AchievementProgress {
 export interface RoleCharacterState {
   level: RoleLevel;
   cards: number;
-  probability: number; // %
+  probability: number; // pemberat asas
+}
+
+export interface WheelHistoryEntry {
+  id: string;
+  rewardCurrency: CurrencyId;
+  amount: number;
+  label: string;
+  method: 'FREE' | 'BONUS' | 'ADS_TICKET';
+  createdAt: string;
+}
+
+export interface BoxHistoryEntry {
+  id: string;
+  boxId: BoxId;
+  method: 'FREE' | 'BONUS' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD';
+  summary: string;
+  createdAt: string;
+}
+
+export interface TaskProgressItem {
+  id: string;
+  group: 'STAR' | 'DIAMOND';
+  title: string;
+  description: string;
+  target: number;
+  progress: number;
+  completed: boolean;
+  claimed: boolean;
+  rewardStars: number;
+  rewardDiamonds: number;
+}
+
+export interface DailyTasksState {
+  dayKey: string;
+  nextResetAt: number;
+  starTasks: TaskProgressItem[];
+  diamondTasks: TaskProgressItem[];
+  diamondAllCompleted: boolean;
+  diamondBonusTicketClaimed: boolean;
+}
+
+export interface NotificationDots {
+  luckyWheel: boolean;
+  rareBox: boolean;
+  goodBox: boolean;
+  boxes: boolean;
+  tasks: boolean;
 }
 
 export interface EconomyTransaction {
   id: string;
   type:
     | 'STARTER_GIFT'
+    | 'STAR_PLAN_GRANT'
     | 'MATCH_WIN'
     | 'ONLINE_MATCH_WIN'
     | 'SHOP_BUY'
     | 'POWERUP_BUY'
     | 'POWERUP_USE'
     | 'WHEEL_SPIN'
+    | 'WHEEL_BONUS_FACT'
     | 'DAILY_STAR_FREE'
     | 'DAILY_STAR_FACT'
     | 'DAILY_STAR_TICKET'
     | 'BOX_RARE_FREE'
+    | 'BOX_RARE_BONUS'
     | 'BOX_RARE_FACT'
     | 'BOX_RARE_TICKET'
     | 'BOX_GOOD_FREE'
     | 'BOX_GOOD_FACT'
     | 'BOX_GOOD_DIAMOND'
     | 'BOX_GOOD_TICKET'
+    | 'BOX_LEGEND_DIAMOND'
     | 'FACT_GOOD_BOX_SESSION'
+    | 'TASK_REWARD'
+    | 'TASK_DIAMOND_BONUS'
     | 'ROLE_PROB_UPGRADE'
     | 'ROLE_LEVEL_UPGRADE'
     | 'AVATAR_BUY';
@@ -95,17 +154,24 @@ export interface DailyClaimsState {
   starFreeClaimed: boolean;
   starAdClaimed: boolean;
   rareBoxFreeClaimed: boolean;
+  rareBoxNextFreeAt: number | null; // epoch ms (bebas mengikut pelan)
+  rareBoxBonusClaims: number;
   goodBoxFreeClaimed: boolean;
-  goodBoxFactProgress: number; // 0..5 completed Fact Reward sessions
+  goodBoxNextFreeAt: number | null; // epoch ms (bebas mengikut pelan)
+  goodBoxFactProgress: number; // 0..5 sesi selesai
   goodBoxFactRequired: number; // 5
   nextDailyResetAt: number; // epoch ms
+  boxHistory: BoxHistoryEntry[];
+  serverNow: number;
 }
 
 export interface LuckyWheelStatus {
   canSpin: boolean;
+  bonusSpins: number;
   lastSpinAt: number | null;
   nextSpinAt: number | null; // epoch ms
   serverNow: number; // epoch ms
+  history: WheelHistoryEntry[];
 }
 
 export interface RoleHistoryStats {
@@ -133,13 +199,23 @@ export interface PublicUserProfile {
   fullName: string;
   username: string;
   createdAt: string;
+  plan: 'FREE' | 'STAR';
+  planSelected: boolean;
+  starPlanSource: 'PROTOTYPE' | null;
+  starPlanActivatedAt: string | null;
+  starPlanGrantClaimed: boolean;
   totalGames: number;
   wins: number;
   losses: number;
   stars: number;
+  totalStarsEarned: number;
   diamonds: number;
   earnedDiamonds: number;
+  totalDiamondsEarned: number;
   adsTickets: number;
+  totalPlaytimeSeconds: number;
+  activeDays: string[];
+  playtimeByDay: Record<string, number>;
   inventory: Record<PowerUpId, number>;
   roleCharacters: Record<RoleId, RoleCharacterState>;
   roleHistory: RoleHistoryStats;
@@ -150,6 +226,8 @@ export interface PublicUserProfile {
   starterGiftVersion: number;
   dailyClaims: DailyClaimsState;
   luckyWheel: LuckyWheelStatus;
+  tasks: DailyTasksState;
+  notifications: NotificationDots;
   recentTransactions: EconomyTransaction[];
   winsByTeam: {
     good: number;
@@ -410,28 +488,32 @@ export interface ClientGameState {
   createdAt: string;
 }
 
-// Economy action response contracts
+// Kontrak respons tindakan ekonomi
 export interface WheelSpinResult {
   sliceIndex: number;
   rewardCurrency: CurrencyId;
   amount: number;
   label: string;
+  method: 'FREE' | 'BONUS' | 'ADS_TICKET';
   user: PublicUserProfile;
 }
 
 export interface BoxOpenResult {
   boxId: BoxId;
-  method: 'FREE' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD';
+  method: 'FREE' | 'BONUS' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD';
   rewards: {
     stars: number;
     diamonds: number;
     adsTickets: number;
     roleCard: RoleId | null;
+    roleCards?: RoleId[];
+    avatarAwarded?: string | null;
+    avatarDuplicateBonusDiamonds?: number;
   };
   user: PublicUserProfile;
 }
 
-export type FactRewardPurpose = 'DAILY_STAR' | 'RARE_BOX' | 'GOOD_BOX';
+export type FactRewardPurpose = 'DAILY_STAR' | 'RARE_BOX' | 'GOOD_BOX' | 'LUCKY_WHEEL';
 
 export interface FactRewardSessionView {
   sessionId: string;
@@ -447,7 +529,7 @@ export interface FactRewardSessionView {
   durationSeconds: number;
   startedAtMs: number;
   serverNow: number;
-  goodBoxProgress: number; // 0..5 completed before this session
+  goodBoxProgress: number; // 0..5 selesai sebelum sesi ini
   goodBoxRequired: number; // 5
 }
 
@@ -455,6 +537,7 @@ export interface FactRewardClaimResult {
   purpose: FactRewardPurpose;
   message: string;
   starsEarned?: number;
+  wheelBonusAdded?: number;
   boxResult?: BoxOpenResult;
   goodBoxProgress?: number;
   goodBoxRequired?: number;

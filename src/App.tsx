@@ -20,7 +20,6 @@ import { AuthScreen } from './components/AuthScreen.tsx';
 import { LoadingScreen } from './components/LoadingScreen.tsx';
 import { TutorialModal } from './components/TutorialModal.tsx';
 import {
-  AchievementsScreen,
   GameSetup,
   MainMenu,
   ModeSelection,
@@ -28,6 +27,9 @@ import {
   RoleSelection,
   SettingsScreen,
 } from './components/MetaScreens.tsx';
+import { PlanSelectionScreen } from './components/PlanSelectionScreen.tsx';
+import { StarPlanModal } from './components/StarPlanModal.tsx';
+import { TasksScreen } from './components/TasksScreen.tsx';
 import { ShopScreen } from './components/ShopScreen.tsx';
 import { LuckyWheelScreen } from './components/LuckyWheelScreen.tsx';
 import { RoleCharactersScreen } from './components/RoleCharactersScreen.tsx';
@@ -40,6 +42,7 @@ import { OnlineGameScreen } from './components/OnlineGameScreen.tsx';
 type AppScreen =
   | 'AUTH'
   | 'LOADING'
+  | 'PLAN_SELECT'
   | 'MAIN_MENU'
   | 'MODE_SELECT'
   | 'ROLE_SELECT'
@@ -53,7 +56,7 @@ type AppScreen =
   | 'LUCKY_WHEEL'
   | 'ROLE_CHARACTERS'
   | 'BOXES'
-  | 'ACHIEVEMENTS'
+  | 'TASKS'
   | 'PROFILE'
   | 'OPTIONS'
   | 'SETTINGS';
@@ -76,10 +79,19 @@ export default function App() {
   const activeGameIdRef = useRef<string | null>(null);
   activeGameIdRef.current = game?.id ?? null;
 
-  // Overlays for Intro Tutorial & In-Game Guidebook
+  // Overlays for Intro Tutorial, In-Game Guidebook, Pelan Star & pemberitahuan
   const [showIntroTutorial, setShowIntroTutorial] = useState(false);
   const [pendingModeAfterTutorial, setPendingModeAfterTutorial] = useState(false);
   const [showGuidebook, setShowGuidebook] = useState(false);
+  const [starPlanOpen, setStarPlanOpen] = useState(false);
+  const [globalNotice, setGlobalNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  const showNotice = useCallback((text: string, kind: 'ok' | 'err' = 'ok') => {
+    setGlobalNotice({ kind, text });
+    window.setTimeout(() => {
+      setGlobalNotice((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
 
   // Online Multiplayer live state
   const [wsConnected, setWsConnected] = useState(false);
@@ -229,6 +241,40 @@ export default function App() {
     }
   }, [user?.settings]);
 
+  // Rekod masa penggunaan aplikasi dan hari aktif secara automatik pada pelayan
+  const userIdRef = useRef<string | null>(null);
+  userIdRef.current = user?.id ?? null;
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    const ping = () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      api
+        .sendHeartbeat()
+        .then((res) => {
+          if (!active || !res) return;
+          setUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  totalPlaytimeSeconds: res.totalPlaytimeSeconds,
+                  activeDays: res.activeDays,
+                  playtimeByDay: res.playtimeByDay,
+                }
+              : prev,
+          );
+        })
+        .catch(() => {});
+    };
+    ping();
+    const interval = window.setInterval(ping, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [user?.id]);
+
   // Keep user profile stats synchronized when a game finishes
   useEffect(() => {
     if (game?.phase === 'FINISHED' && game.result?.updatedProfile) {
@@ -243,8 +289,12 @@ export default function App() {
   }, []);
 
   const handleLoadingComplete = useCallback(() => {
-    setScreen('MAIN_MENU');
-  }, []);
+    if (user && !user.planSelected) {
+      setScreen('PLAN_SELECT');
+    } else {
+      setScreen('MAIN_MENU');
+    }
+  }, [user]);
 
   const enterGameplayIfReady = useCallback(() => {
     const readyGame = pendingGameReadyRef.current;
@@ -393,14 +443,20 @@ export default function App() {
 
   const handleUpdateSettings = async (partial: Partial<UserSettings>) => {
     if (!user) return;
+    const previous = user.settings;
     const optimistic: UserSettings = { ...user.settings, ...partial };
     setUser({ ...user, settings: optimistic });
     soundEngine.applySettings(optimistic);
     try {
       const updated = await api.updateSettings(partial);
       setUser(updated);
-    } catch {
-      // Retain optimistic locally if transient error
+    } catch (err) {
+      setUser((prev) => (prev ? { ...prev, settings: previous } : prev));
+      soundEngine.applySettings(previous);
+      showNotice(
+        err instanceof Error ? err.message : 'Tetapan ini tidak dapat disimpan.',
+        'err',
+      );
     }
   };
 
@@ -417,6 +473,8 @@ export default function App() {
     activeGameIdRef.current = null;
     setGame(null);
     setUser(null);
+    setStarPlanOpen(false);
+    setGlobalNotice(null);
     setShowIntroTutorial(false);
     setShowGuidebook(false);
     setPendingModeAfterTutorial(false);
@@ -441,6 +499,22 @@ export default function App() {
     );
   }
 
+  if (screen === 'PLAN_SELECT') {
+    return (
+      <div className="relative min-h-screen w-full overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+        <div className="pointer-events-none fixed inset-0 bg-gradient-to-b from-black/80 via-[#09090e]/90 to-black/95" />
+        <PlanSelectionScreen
+          user={user}
+          onComplete={(updatedUser, message) => {
+            setUser(updatedUser);
+            setScreen('MAIN_MENU');
+            if (message) showNotice(message, 'ok');
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <>
       {screen === 'MAIN_MENU' && (
@@ -451,15 +525,18 @@ export default function App() {
           onOpenLuckyWheel={() => setScreen('LUCKY_WHEEL')}
           onOpenRoleCharacters={() => setScreen('ROLE_CHARACTERS')}
           onOpenBoxes={() => setScreen('BOXES')}
-          onOpenAchievements={() => setScreen('ACHIEVEMENTS')}
+          onOpenTasks={() => setScreen('TASKS')}
           onOpenProfile={() => setScreen('PROFILE')}
           onOpenOptions={() => setScreen('OPTIONS')}
           onOpenSettings={() => setScreen('SETTINGS')}
+          onOpenStarPlan={() => setStarPlanOpen(true)}
         />
       )}
 
       {screen === 'MODE_SELECT' && (
         <ModeSelection
+          theme={user.settings.theme}
+          plan={user.plan}
           onBack={() => setScreen('MAIN_MENU')}
           onSelectOffline={() => setScreen('ROLE_SELECT')}
           onSelectOnline={() => {
@@ -546,6 +623,8 @@ export default function App() {
 
       {screen === 'ROLE_SELECT' && (
         <RoleSelection
+          theme={user.settings.theme}
+          plan={user.plan}
           onBack={() => setScreen('MODE_SELECT')}
           onSelectBasic={() => {
             setSetupError(null);
@@ -556,6 +635,8 @@ export default function App() {
 
       {screen === 'GAME_SETUP' && (
         <GameSetup
+          theme={user.settings.theme}
+          plan={user.plan}
           onBack={() => setScreen('ROLE_SELECT')}
           onCreateGame={handleCreateGame}
           creating={gameBusy}
@@ -593,9 +674,11 @@ export default function App() {
       {screen === 'SHOP' && (
         <ShopScreen
           user={user}
-          initialTab="STAR"
+          initialTab="AVATARS"
           onBack={() => setScreen('MAIN_MENU')}
           onUserUpdated={setUser}
+          onOpenStarPlan={() => setStarPlanOpen(true)}
+          onOpenBoxes={() => setScreen('BOXES')}
         />
       )}
 
@@ -605,6 +688,8 @@ export default function App() {
           initialTab="AVATARS"
           onBack={() => setScreen('PROFILE')}
           onUserUpdated={setUser}
+          onOpenStarPlan={() => setStarPlanOpen(true)}
+          onOpenBoxes={() => setScreen('BOXES')}
         />
       )}
 
@@ -632,8 +717,13 @@ export default function App() {
         />
       )}
 
-      {screen === 'ACHIEVEMENTS' && (
-        <AchievementsScreen user={user} onBack={() => setScreen('MAIN_MENU')} />
+      {screen === 'TASKS' && (
+        <TasksScreen
+          user={user}
+          onBack={() => setScreen('MAIN_MENU')}
+          onUserUpdated={setUser}
+          onOpenShop={() => setScreen('SHOP')}
+        />
       )}
 
       {screen === 'PROFILE' && (
@@ -642,12 +732,14 @@ export default function App() {
           onBack={() => setScreen('MAIN_MENU')}
           onLogout={handleLogout}
           onOpenAvatarShop={() => setScreen('AVATAR_SHOP')}
+          onOpenStarPlan={() => setStarPlanOpen(true)}
         />
       )}
 
       {(screen === 'OPTIONS' || screen === 'SETTINGS') && (
         <SettingsScreen
-          modeLabel={screen}
+          modeLabel={screen === 'OPTIONS' ? 'PILIHAN' : 'TETAPAN'}
+          user={user}
           settings={user.settings}
           onBack={() => setScreen('MAIN_MENU')}
           onUpdateSettings={handleUpdateSettings}
@@ -656,7 +748,19 @@ export default function App() {
             setShowIntroTutorial(true);
           }}
           onOpenGuidebook={() => setShowGuidebook(true)}
+          onOpenStarPlan={() => setStarPlanOpen(true)}
           onLogout={handleLogout}
+        />
+      )}
+
+      {starPlanOpen && (
+        <StarPlanModal
+          user={user}
+          onClose={() => setStarPlanOpen(false)}
+          onActivated={(updatedUser, message) => {
+            setUser(updatedUser);
+            showNotice(message, 'ok');
+          }}
         />
       )}
 
@@ -674,6 +778,19 @@ export default function App() {
           onFinish={handleFinishGuidebook}
           onClose={() => setShowGuidebook(false)}
         />
+      )}
+
+      {globalNotice && (
+        <div
+          role="status"
+          className={`fixed bottom-5 left-1/2 z-[60] w-[min(92vw,480px)] -translate-x-1/2 rounded-xl border px-4 py-3 text-center text-xs font-semibold shadow-2xl backdrop-blur-md ${
+            globalNotice.kind === 'ok'
+              ? 'border-amber-400/50 bg-[#1a1409]/95 text-amber-100'
+              : 'border-red-500/50 bg-[#1f0a0d]/95 text-red-100'
+          }`}
+        >
+          {globalNotice.text}
+        </div>
       )}
     </>
   );

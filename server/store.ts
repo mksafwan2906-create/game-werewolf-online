@@ -3,14 +3,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   ALL_BASIC_ROLES,
+  ALL_DAILY_TASKS,
   AVATAR_CATALOG,
   BASE_ROLE_PROBABILITY,
   DAILY_AD_STAR_AMOUNT,
+  DAILY_DIAMOND_TASKS,
   DAILY_FREE_STAR_AMOUNT,
+  DAILY_STAR_TASKS,
+  DIAMOND_TASKS_BONUS_TICKETS,
   FREE_AVATAR_IDS,
+  FREE_THEME_IDS,
   GOOD_BOX_CONFIG,
+  LEGEND_BOX_AVATAR_IDS,
+  LEGEND_BOX_CONFIG,
   LUCKY_WHEEL_COOLDOWN_MS,
   LUCKY_WHEEL_SLICES,
+  LUCKY_WHEEL_TICKET_COST,
   MATCH_LOSS_STARS,
   MATCH_WIN_STARS,
   ONLINE_LOSS_STARS,
@@ -21,11 +29,17 @@ import {
   SHOP_PACKAGES,
   STARTER_GIFT,
   STARTER_GIFT_VERSION,
+  STAR_PLAN_AVATAR_IDS,
+  STAR_PLAN_BENEFITS,
+  STAR_PLAN_THEME_IDS,
   getNextMalaysiaMidnightMs,
   getNextRoleProbability,
+  getPlanBoxResetMs,
   getRoleProbabilityUpgradeStarCost,
   getServerMalaysiaDateKey,
   type BoxId,
+  type DailyTaskMetric,
+  type PlanId,
   type PowerUpId,
   type RoleLevel,
 } from '../src/shared/economy.ts';
@@ -40,19 +54,25 @@ import {
   type AccountModerationState,
   type AchievementId,
   type AchievementProgress,
+  type BoxHistoryEntry,
   type BoxOpenResult,
   type DailyClaimsState,
+  type DailyTasksState,
   type EconomyTransaction,
   type FactRewardClaimResult,
   type FactRewardPurpose,
   type FactRewardSessionView,
   type LuckyWheelStatus,
   type ModerationAppealItem,
+  type NotificationDots,
   type PublicUserProfile,
   type RoleCharacterState,
   type RoleHistoryStats,
   type RoleId,
+  type TaskProgressItem,
+  type ThemeId,
   type UserSettings,
+  type WheelHistoryEntry,
   type WheelSpinResult,
 } from '../src/shared/types.ts';
 
@@ -62,6 +82,13 @@ export interface StoredDailyClaims {
   starAdClaimed: boolean;
   rareBoxFreeClaimed: boolean;
   goodBoxFreeClaimed: boolean;
+}
+
+export interface StoredDailyTasks {
+  dayKey: string;
+  counters: Record<DailyTaskMetric, number>;
+  claimedIds: string[];
+  diamondBonusClaimed: boolean;
 }
 
 export interface StoredFactSession {
@@ -82,14 +109,25 @@ export interface StoredUser {
   usernameLower: string;
   passwordHash: string; // format: scrypt$<saltHex>$<hashHex>
   createdAt: string;
+  plan: PlanId;
+  planSelected: boolean;
+  starPlanSource: 'PROTOTYPE' | null;
+  starPlanActivatedAt: string | null;
+  starPlanGrantClaimed: boolean;
   totalGames: number;
   wins: number;
   losses: number;
   stars: number;
+  totalStarsEarned: number;
   diamonds: number;
-  earnedDiamonds: number; // Diamonds obtained strictly without real money
-  paidDiamonds: number; // Reserved for verified real-money purchases (cannot open random boxes)
+  earnedDiamonds: number; // Diamond diperoleh tanpa wang sebenar
+  totalDiamondsEarned: number;
+  paidDiamonds: number;
   adsTickets: number;
+  totalPlaytimeSeconds: number;
+  activeDays: string[];
+  playtimeByDay: Record<string, number>;
+  lastHeartbeatAtMs: number | null;
   inventory: Record<PowerUpId, number>;
   roleCharacters: Record<RoleId, RoleCharacterState>;
   roleHistory: RoleHistoryStats;
@@ -108,11 +146,18 @@ export interface StoredUser {
   starterGiftGranted: boolean;
   starterGiftVersion: number;
   dailyClaims: StoredDailyClaims;
-  goodBoxFactProgress: number; // 0..5 banked completed Fact Reward sessions
-  goodBoxFactUsedIds: string[]; // fact IDs used in current 5-session batch
-  recentFactIds: string[]; // last 10 fact IDs shown
+  dailyTasks: StoredDailyTasks;
+  rareBoxLastFreeAt: number | null;
+  rareBoxBonusClaims: number;
+  goodBoxLastFreeAt: number | null;
+  goodBoxFactProgress: number; // 0..5 sesi Fact Reward
+  goodBoxFactUsedIds: string[];
+  boxHistory: BoxHistoryEntry[];
+  recentFactIds: string[];
   factRewardSessions: StoredFactSession[];
   lastWheelSpinAt: number | null; // epoch ms
+  bonusWheelSpins: number;
+  wheelHistory: WheelHistoryEntry[];
   processedGameIds: string[];
   idempotencyKeys: string[];
   transactions: EconomyTransaction[];
@@ -200,6 +245,73 @@ function emptyDailyClaims(dayKey = getServerMalaysiaDateKey()): StoredDailyClaim
   };
 }
 
+function emptyDailyTasks(dayKey = getServerMalaysiaDateKey()): StoredDailyTasks {
+  return {
+    dayKey,
+    counters: {
+      LOGIN: 1,
+      GAMES_PLAYED: 0,
+      GAMES_WON: 0,
+      FACT_COMPLETED: 0,
+      WHEEL_SPUN: 0,
+      BOX_OPENED: 0,
+    },
+    claimedIds: [],
+    diamondBonusClaimed: false,
+  };
+}
+
+function ensureCurrentDayTasks(user: StoredUser, nowMs = Date.now()): StoredDailyTasks {
+  const todayKey = getServerMalaysiaDateKey(nowMs);
+  if (!user.dailyTasks || user.dailyTasks.dayKey !== todayKey) {
+    user.dailyTasks = emptyDailyTasks(todayKey);
+  }
+  if (!user.dailyTasks.counters) {
+    user.dailyTasks.counters = {
+      LOGIN: 1,
+      GAMES_PLAYED: 0,
+      GAMES_WON: 0,
+      FACT_COMPLETED: 0,
+      WHEEL_SPUN: 0,
+      BOX_OPENED: 0,
+    };
+  }
+  if ((user.dailyTasks.counters.LOGIN ?? 0) < 1) {
+    user.dailyTasks.counters.LOGIN = 1;
+  }
+  if (!Array.isArray(user.dailyTasks.claimedIds)) {
+    user.dailyTasks.claimedIds = [];
+  }
+  return user.dailyTasks;
+}
+
+function incrementTaskMetric(
+  user: StoredUser,
+  metric: DailyTaskMetric,
+  delta = 1,
+  nowMs = Date.now(),
+): void {
+  const t = ensureCurrentDayTasks(user, nowMs);
+  t.counters[metric] = Math.max(0, (t.counters[metric] ?? 0) + delta);
+}
+
+function recordActiveDay(user: StoredUser, nowMs = Date.now()): void {
+  const todayKey = getServerMalaysiaDateKey(nowMs);
+  if (!Array.isArray(user.activeDays)) user.activeDays = [];
+  if (!user.activeDays.includes(todayKey)) {
+    user.activeDays.push(todayKey);
+    if (user.activeDays.length > 365) {
+      user.activeDays = user.activeDays.slice(-365);
+    }
+  }
+}
+
+function isBoxFreeReady(lastClaimAt: number | null, plan: PlanId, boxId: 'RARE' | 'GOOD', nowMs: number): boolean {
+  if (lastClaimAt === null) return true;
+  const resetMs = getPlanBoxResetMs(plan, boxId);
+  return nowMs >= lastClaimAt + resetMs;
+}
+
 function ensureCurrentDayClaims(user: StoredUser, nowMs = Date.now()): StoredDailyClaims {
   const todayKey = getServerMalaysiaDateKey(nowMs);
   if (!user.dailyClaims || user.dailyClaims.dayKey !== todayKey) {
@@ -258,13 +370,17 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
       ? Math.max(0, Math.min(diamonds, Math.floor(raw.earnedDiamonds)))
       : Math.max(0, diamonds - paidDiamonds);
 
-  // Strip removed AI voice settings cleanly
+  const allAllowedThemes = new Set<string>([...FREE_THEME_IDS, ...STAR_PLAN_THEME_IDS]);
+  const plan: PlanId = raw.plan === 'STAR' ? 'STAR' : 'FREE';
   const rawSettings = (raw.settings || {}) as Partial<UserSettings> & Record<string, unknown>;
+  const rawTheme = typeof rawSettings.theme === 'string' && allAllowedThemes.has(rawSettings.theme)
+    ? (rawSettings.theme as ThemeId)
+    : 'obsidian-crimson';
+  const safeTheme: ThemeId =
+    STAR_PLAN_THEME_IDS.includes(rawTheme) && plan !== 'STAR' ? 'obsidian-crimson' : rawTheme;
+
   const settings: UserSettings = {
-    theme:
-      rawSettings.theme === 'moonlit-violet' || rawSettings.theme === 'ashen-gold'
-        ? rawSettings.theme
-        : 'obsidian-crimson',
+    theme: safeTheme,
     musicEnabled:
       typeof rawSettings.musicEnabled === 'boolean' ? rawSettings.musicEnabled : true,
     musicVolume:
@@ -285,6 +401,58 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
 
   const directionArrow = Math.max(0, Math.floor(raw.inventory?.directionArrow ?? 0));
   const wordClue = Math.max(0, Math.floor(raw.inventory?.wordClue ?? 0));
+  const stars = Math.max(0, Math.floor(raw.stars ?? 0));
+
+  const txStarsSum = transactions.reduce(
+    (sum, t) => sum + ((t?.deltas?.stars ?? 0) > 0 ? Math.floor(t.deltas.stars ?? 0) : 0),
+    0,
+  );
+  const txDiamondsSum = transactions.reduce(
+    (sum, t) => sum + ((t?.deltas?.diamonds ?? 0) > 0 ? Math.floor(t.deltas.diamonds ?? 0) : 0),
+    0,
+  );
+
+  const totalStarsEarned =
+    typeof raw.totalStarsEarned === 'number' && Number.isFinite(raw.totalStarsEarned)
+      ? Math.max(stars, Math.floor(raw.totalStarsEarned))
+      : Math.max(stars, txStarsSum);
+
+  const totalDiamondsEarned =
+    typeof raw.totalDiamondsEarned === 'number' && Number.isFinite(raw.totalDiamondsEarned)
+      ? Math.max(earnedDiamonds, Math.floor(raw.totalDiamondsEarned))
+      : Math.max(earnedDiamonds, txDiamondsSum);
+
+  const todayKey = getServerMalaysiaDateKey();
+  const createdKey =
+    typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
+      ? getServerMalaysiaDateKey(Date.parse(raw.createdAt))
+      : todayKey;
+
+  const activeDaysSet = new Set<string>(
+    Array.isArray(raw.activeDays)
+      ? raw.activeDays.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))
+      : [createdKey],
+  );
+  if (activeDaysSet.size === 0) activeDaysSet.add(todayKey);
+
+  const playtimeByDay: Record<string, number> = {};
+  if (raw.playtimeByDay && typeof raw.playtimeByDay === 'object') {
+    for (const [k, v] of Object.entries(raw.playtimeByDay)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        playtimeByDay[k] = Math.floor(v);
+      }
+    }
+  }
+
+  // Akaun lama tanpa medan `planSelected` kekal terus ke menu utama (`true`)
+  const planSelected = typeof raw.planSelected === 'boolean' ? raw.planSelected : true;
+  if (raw.planSelected === undefined) didMigrate = true;
+
+  // Pastikan avatar Pelan Star dibuka jika akaun sudah memiliki Pelan Star
+  if (plan === 'STAR') {
+    for (const aid of STAR_PLAN_AVATAR_IDS) ownedSet.add(aid);
+  }
+  const finalOwnedAvatars = [...ownedSet];
 
   const user: StoredUser = {
     id: raw.id,
@@ -293,14 +461,28 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
     usernameLower: raw.usernameLower ?? (raw.username ?? 'pemain').toLowerCase(),
     passwordHash: raw.passwordHash ?? '',
     createdAt: raw.createdAt ?? new Date().toISOString(),
+    plan,
+    planSelected,
+    starPlanSource: raw.starPlanSource === 'PROTOTYPE' ? 'PROTOTYPE' : null,
+    starPlanActivatedAt: typeof raw.starPlanActivatedAt === 'string' ? raw.starPlanActivatedAt : null,
+    starPlanGrantClaimed: Boolean(raw.starPlanGrantClaimed),
     totalGames: Math.max(0, Math.floor(raw.totalGames ?? 0)),
     wins: Math.max(0, Math.floor(raw.wins ?? 0)),
     losses: Math.max(0, Math.floor(raw.losses ?? 0)),
-    stars: Math.max(0, Math.floor(raw.stars ?? 0)),
+    stars,
+    totalStarsEarned,
     diamonds,
     earnedDiamonds,
+    totalDiamondsEarned,
     paidDiamonds,
     adsTickets: Math.max(0, Math.floor(raw.adsTickets ?? 0)),
+    totalPlaytimeSeconds:
+      typeof raw.totalPlaytimeSeconds === 'number' && Number.isFinite(raw.totalPlaytimeSeconds)
+        ? Math.max(0, Math.floor(raw.totalPlaytimeSeconds))
+        : 0,
+    activeDays: [...activeDaysSet].sort().slice(-365),
+    playtimeByDay,
+    lastHeartbeatAtMs: null,
     inventory: {
       directionArrow,
       wordClue,
@@ -346,8 +528,8 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
         violationLog,
       };
     })(),
-    ownedAvatars,
-    selectedAvatarId,
+    ownedAvatars: finalOwnedAvatars,
+    selectedAvatarId: ownedSet.has(selectedAvatarId) ? selectedAvatarId : FREE_AVATAR_IDS[0],
     starterGiftGranted: Boolean(raw.starterGiftGranted),
     starterGiftVersion:
       typeof raw.starterGiftVersion === 'number' && Number.isFinite(raw.starterGiftVersion)
@@ -363,6 +545,36 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
             goodBoxFreeClaimed: Boolean(raw.dailyClaims.goodBoxFreeClaimed),
           }
         : emptyDailyClaims(),
+    dailyTasks:
+      raw.dailyTasks && typeof raw.dailyTasks.dayKey === 'string'
+        ? {
+            dayKey: raw.dailyTasks.dayKey,
+            counters: {
+              LOGIN: Math.max(1, Math.floor(raw.dailyTasks.counters?.LOGIN ?? 1)),
+              GAMES_PLAYED: Math.max(0, Math.floor(raw.dailyTasks.counters?.GAMES_PLAYED ?? 0)),
+              GAMES_WON: Math.max(0, Math.floor(raw.dailyTasks.counters?.GAMES_WON ?? 0)),
+              FACT_COMPLETED: Math.max(0, Math.floor(raw.dailyTasks.counters?.FACT_COMPLETED ?? 0)),
+              WHEEL_SPUN: Math.max(0, Math.floor(raw.dailyTasks.counters?.WHEEL_SPUN ?? 0)),
+              BOX_OPENED: Math.max(0, Math.floor(raw.dailyTasks.counters?.BOX_OPENED ?? 0)),
+            },
+            claimedIds: Array.isArray(raw.dailyTasks.claimedIds)
+              ? raw.dailyTasks.claimedIds.filter((s): s is string => typeof s === 'string')
+              : [],
+            diamondBonusClaimed: Boolean(raw.dailyTasks.diamondBonusClaimed),
+          }
+        : emptyDailyTasks(todayKey),
+    rareBoxLastFreeAt:
+      typeof raw.rareBoxLastFreeAt === 'number' && Number.isFinite(raw.rareBoxLastFreeAt)
+        ? raw.rareBoxLastFreeAt
+        : null,
+    rareBoxBonusClaims:
+      typeof raw.rareBoxBonusClaims === 'number' && Number.isFinite(raw.rareBoxBonusClaims)
+        ? Math.max(0, Math.floor(raw.rareBoxBonusClaims))
+        : 0,
+    goodBoxLastFreeAt:
+      typeof raw.goodBoxLastFreeAt === 'number' && Number.isFinite(raw.goodBoxLastFreeAt)
+        ? raw.goodBoxLastFreeAt
+        : null,
     goodBoxFactProgress:
       typeof raw.goodBoxFactProgress === 'number' && Number.isFinite(raw.goodBoxFactProgress)
         ? Math.max(0, Math.min(GOOD_BOX_FACT_SESSIONS_REQUIRED, Math.floor(raw.goodBoxFactProgress)))
@@ -370,6 +582,7 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
     goodBoxFactUsedIds: Array.isArray(raw.goodBoxFactUsedIds)
       ? raw.goodBoxFactUsedIds.filter((s): s is string => typeof s === 'string').slice(-10)
       : [],
+    boxHistory: Array.isArray(raw.boxHistory) ? raw.boxHistory.slice(0, 30) : [],
     recentFactIds: Array.isArray(raw.recentFactIds)
       ? raw.recentFactIds.filter((s): s is string => typeof s === 'string').slice(-12)
       : [],
@@ -385,6 +598,11 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
       typeof raw.lastWheelSpinAt === 'number' && Number.isFinite(raw.lastWheelSpinAt)
         ? raw.lastWheelSpinAt
         : null,
+    bonusWheelSpins:
+      typeof raw.bonusWheelSpins === 'number' && Number.isFinite(raw.bonusWheelSpins)
+        ? Math.max(0, Math.floor(raw.bonusWheelSpins))
+        : 0,
+    wheelHistory: Array.isArray(raw.wheelHistory) ? raw.wheelHistory.slice(0, 30) : [],
     processedGameIds: Array.isArray(raw.processedGameIds) ? raw.processedGameIds.slice(-200) : [],
     idempotencyKeys: Array.isArray(raw.idempotencyKeys) ? raw.idempotencyKeys.slice(-200) : [],
     transactions,
@@ -399,9 +617,7 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
     settings,
   };
 
-  // Safe one-time starter gift migration:
-  // Checks transaction history + starterGiftVersion so no account receives the gift twice
-  // AND existing legacy accounts that NEVER received it DO receive it once without wiping old items!
+  // Migrasi hadiah permulaan sekali sahaja (tambahan sahaja, tidak pernah memadam data lama)
   const hasStarterTx = user.transactions.some((tx) => tx.type === 'STARTER_GIFT');
   const totalRoleCards = ALL_BASIC_ROLES.reduce((sum, r) => sum + user.roleCharacters[r].cards, 0);
   const hasUsedStarterItems = user.transactions.some((tx) =>
@@ -425,8 +641,8 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
       !hasUsedStarterItems);
 
   if (!hasStarterTx && !hasVersionedGrant && legacyMissingAllStarter) {
-    // Additive only — NEVER overwrites existing Star, Diamond, Ads Ticket, Power-Ups or cards!
     user.stars += STARTER_GIFT.stars;
+    user.totalStarsEarned += STARTER_GIFT.stars;
     user.inventory.directionArrow += STARTER_GIFT.directionArrow;
     user.inventory.wordClue += STARTER_GIFT.wordClue;
     for (const r of ALL_BASIC_ROLES) {
@@ -454,7 +670,7 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
 }
 
 function emptyStore(): StoreSchema {
-  return { version: 3, users: [], sessions: [] };
+  return { version: 4, users: [], sessions: [] };
 }
 
 let memoryStore: StoreSchema | null = null;
@@ -484,8 +700,8 @@ function ensureStoreLoaded(): StoreSchema {
         return res.user;
       });
       const validSessions = parsed.sessions.filter((s) => Date.parse(s.expiresAt) > now);
-      const needsPersist = anyMigrated || (parsed.version ?? 1) < 3;
-      memoryStore = { version: 3, users: normalizedUsers, sessions: validSessions };
+      const needsPersist = anyMigrated || (parsed.version ?? 1) < 4;
+      memoryStore = { version: 4, users: normalizedUsers, sessions: validSessions };
       if (needsPersist) {
         persistStore();
       }
@@ -540,10 +756,60 @@ function checkAndRecordIdempotency(user: StoredUser, key?: string): boolean {
   return true;
 }
 
+function addStars(user: StoredUser, amount: number): void {
+  const clean = Math.max(0, Math.floor(amount));
+  user.stars += clean;
+  user.totalStarsEarned = (user.totalStarsEarned ?? 0) + clean;
+}
+
 function addEarnedDiamonds(user: StoredUser, amount: number): void {
   const clean = Math.max(0, Math.floor(amount));
   user.diamonds += clean;
   user.earnedDiamonds += clean;
+  user.totalDiamondsEarned = (user.totalDiamondsEarned ?? 0) + clean;
+}
+
+function deductTotalDiamonds(user: StoredUser, amount: number): boolean {
+  const clean = Math.max(0, Math.floor(amount));
+  if (user.diamonds < clean) return false;
+  user.diamonds -= clean;
+  const fromEarned = Math.min(user.earnedDiamonds, clean);
+  user.earnedDiamonds -= fromEarned;
+  const remaining = clean - fromEarned;
+  if (remaining > 0) {
+    user.paidDiamonds = Math.max(0, user.paidDiamonds - remaining);
+  }
+  return true;
+}
+
+function recordWheelHistory(
+  user: StoredUser,
+  entry: Omit<WheelHistoryEntry, 'id' | 'createdAt'>,
+): void {
+  if (!Array.isArray(user.wheelHistory)) user.wheelHistory = [];
+  user.wheelHistory.unshift({
+    id: crypto.randomUUID(),
+    ...entry,
+    createdAt: new Date().toISOString(),
+  });
+  if (user.wheelHistory.length > 30) {
+    user.wheelHistory = user.wheelHistory.slice(0, 30);
+  }
+}
+
+function recordBoxHistory(
+  user: StoredUser,
+  entry: Omit<BoxHistoryEntry, 'id' | 'createdAt'>,
+): void {
+  if (!Array.isArray(user.boxHistory)) user.boxHistory = [];
+  user.boxHistory.unshift({
+    id: crypto.randomUUID(),
+    ...entry,
+    createdAt: new Date().toISOString(),
+  });
+  if (user.boxHistory.length > 30) {
+    user.boxHistory = user.boxHistory.slice(0, 30);
+  }
 }
 
 // Secure password hashing using Node crypto.scrypt with random 16-byte salt
@@ -592,17 +858,59 @@ export function computeAchievements(user: StoredUser): AchievementProgress[] {
   });
 }
 
+function buildDailyTasksView(user: StoredUser, nowMs = Date.now()): DailyTasksState {
+  const t = ensureCurrentDayTasks(user, nowMs);
+  const mapList = (defs: typeof DAILY_STAR_TASKS): TaskProgressItem[] =>
+    defs.map((def) => {
+      const progress = Math.min(def.target, t.counters[def.metric] ?? 0);
+      const completed = progress >= def.target;
+      const claimed = t.claimedIds.includes(def.id);
+      return {
+        id: def.id,
+        group: def.group,
+        title: def.title,
+        description: def.description,
+        target: def.target,
+        progress,
+        completed,
+        claimed,
+        rewardStars: def.rewardStars,
+        rewardDiamonds: def.rewardDiamonds,
+      };
+    });
+  const starTasks = mapList(DAILY_STAR_TASKS);
+  const diamondTasks = mapList(DAILY_DIAMOND_TASKS);
+  const diamondAllCompleted = diamondTasks.every((task) => task.completed);
+  return {
+    dayKey: t.dayKey,
+    nextResetAt: getNextMalaysiaMidnightMs(nowMs),
+    starTasks,
+    diamondTasks,
+    diamondAllCompleted,
+    diamondBonusTicketClaimed: Boolean(t.diamondBonusClaimed),
+  };
+}
+
 function buildDailyClaimsView(user: StoredUser, nowMs = Date.now()): DailyClaimsState {
   const c = ensureCurrentDayClaims(user, nowMs);
+  const rareResetMs = getPlanBoxResetMs(user.plan, 'RARE');
+  const goodResetMs = getPlanBoxResetMs(user.plan, 'GOOD');
+  const rareReady = isBoxFreeReady(user.rareBoxLastFreeAt, user.plan, 'RARE', nowMs);
+  const goodReady = isBoxFreeReady(user.goodBoxLastFreeAt, user.plan, 'GOOD', nowMs);
   return {
     dayKey: c.dayKey,
     starFreeClaimed: c.starFreeClaimed,
     starAdClaimed: c.starAdClaimed,
-    rareBoxFreeClaimed: c.rareBoxFreeClaimed,
-    goodBoxFreeClaimed: c.goodBoxFreeClaimed,
+    rareBoxFreeClaimed: !rareReady,
+    rareBoxNextFreeAt: rareReady || user.rareBoxLastFreeAt === null ? null : user.rareBoxLastFreeAt + rareResetMs,
+    rareBoxBonusClaims: user.rareBoxBonusClaims ?? 0,
+    goodBoxFreeClaimed: !goodReady,
+    goodBoxNextFreeAt: goodReady || user.goodBoxLastFreeAt === null ? null : user.goodBoxLastFreeAt + goodResetMs,
     goodBoxFactProgress: user.goodBoxFactProgress,
     goodBoxFactRequired: GOOD_BOX_FACT_SESSIONS_REQUIRED,
     nextDailyResetAt: getNextMalaysiaMidnightMs(nowMs),
+    boxHistory: Array.isArray(user.boxHistory) ? user.boxHistory.slice(0, 12) : [],
+    serverNow: nowMs,
   };
 }
 
@@ -612,26 +920,66 @@ function buildWheelStatusView(user: StoredUser, nowMs = Date.now()): LuckyWheelS
   const canSpin = next === null || nowMs >= next;
   return {
     canSpin,
+    bonusSpins: user.bonusWheelSpins ?? 0,
     lastSpinAt: last,
     nextSpinAt: canSpin ? null : next,
     serverNow: nowMs,
+    history: Array.isArray(user.wheelHistory) ? user.wheelHistory.slice(0, 12) : [],
+  };
+}
+
+function buildNotifications(
+  dailyClaims: DailyClaimsState,
+  wheel: LuckyWheelStatus,
+  tasks: DailyTasksState,
+): NotificationDots {
+  const luckyWheel = wheel.canSpin || wheel.bonusSpins > 0;
+  const rareBox = !dailyClaims.rareBoxFreeClaimed || dailyClaims.rareBoxBonusClaims > 0;
+  const goodBox =
+    !dailyClaims.goodBoxFreeClaimed ||
+    dailyClaims.goodBoxFactProgress >= dailyClaims.goodBoxFactRequired;
+  const hasClaimableTask =
+    tasks.starTasks.some((t) => t.completed && !t.claimed) ||
+    tasks.diamondTasks.some((t) => t.completed && !t.claimed) ||
+    (tasks.diamondAllCompleted && !tasks.diamondBonusTicketClaimed);
+  return {
+    luckyWheel,
+    rareBox,
+    goodBox,
+    boxes: rareBox || goodBox,
+    tasks: hasClaimableTask,
   };
 }
 
 export function toPublicProfile(user: StoredUser): PublicUserProfile {
   const nowMs = Date.now();
+  const dailyClaims = buildDailyClaimsView(user, nowMs);
+  const luckyWheel = buildWheelStatusView(user, nowMs);
+  const tasks = buildDailyTasksView(user, nowMs);
+  const notifications = buildNotifications(dailyClaims, luckyWheel, tasks);
+
   return {
     id: user.id,
     fullName: user.fullName,
     username: user.username,
     createdAt: user.createdAt,
+    plan: user.plan,
+    planSelected: user.planSelected,
+    starPlanSource: user.starPlanSource,
+    starPlanActivatedAt: user.starPlanActivatedAt,
+    starPlanGrantClaimed: user.starPlanGrantClaimed,
     totalGames: user.totalGames,
     wins: user.wins,
     losses: user.losses,
     stars: user.stars,
+    totalStarsEarned: user.totalStarsEarned,
     diamonds: user.diamonds,
     earnedDiamonds: user.earnedDiamonds,
+    totalDiamondsEarned: user.totalDiamondsEarned,
     adsTickets: user.adsTickets,
+    totalPlaytimeSeconds: user.totalPlaytimeSeconds,
+    activeDays: [...(user.activeDays ?? [])],
+    playtimeByDay: { ...(user.playtimeByDay ?? {}) },
     inventory: { ...user.inventory },
     roleCharacters: ALL_BASIC_ROLES.reduce((acc, r) => {
       acc[r] = { ...user.roleCharacters[r] };
@@ -655,8 +1003,10 @@ export function toPublicProfile(user: StoredUser): PublicUserProfile {
     selectedAvatarId: user.selectedAvatarId,
     starterGiftGranted: user.starterGiftGranted,
     starterGiftVersion: user.starterGiftVersion,
-    dailyClaims: buildDailyClaimsView(user, nowMs),
-    luckyWheel: buildWheelStatusView(user, nowMs),
+    dailyClaims,
+    luckyWheel,
+    tasks,
+    notifications,
     recentTransactions: user.transactions.slice(0, 20),
     winsByTeam: { ...user.winsByTeam },
     achievements: computeAchievements(user),
@@ -676,22 +1026,36 @@ export function createUser(fullName: string, username: string, password: string)
     throw new Error('USERNAME_EXISTS');
   }
 
-  // Brand-new account receives starter gift EXACTLY ONCE
+  const nowMs = Date.now();
+  const todayKey = getServerMalaysiaDateKey(nowMs);
+
+  // Akaun baharu menerima hadiah permulaan sekali & memilih pelan selepas skrin pemuatan
   const user: StoredUser = {
     id: crypto.randomUUID(),
     fullName: cleanName,
     username: cleanUsername,
     usernameLower,
     passwordHash: hashPassword(password),
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(nowMs).toISOString(),
+    plan: 'FREE',
+    planSelected: false,
+    starPlanSource: null,
+    starPlanActivatedAt: null,
+    starPlanGrantClaimed: false,
     totalGames: 0,
     wins: 0,
     losses: 0,
     stars: STARTER_GIFT.stars,
+    totalStarsEarned: STARTER_GIFT.stars,
     diamonds: STARTER_GIFT.diamonds,
     earnedDiamonds: STARTER_GIFT.diamonds,
+    totalDiamondsEarned: STARTER_GIFT.diamonds,
     paidDiamonds: 0,
     adsTickets: STARTER_GIFT.adsTickets,
+    totalPlaytimeSeconds: 0,
+    activeDays: [todayKey],
+    playtimeByDay: { [todayKey]: 0 },
+    lastHeartbeatAtMs: nowMs,
     inventory: {
       directionArrow: STARTER_GIFT.directionArrow,
       wordClue: STARTER_GIFT.wordClue,
@@ -703,12 +1067,19 @@ export function createUser(fullName: string, username: string, password: string)
     selectedAvatarId: FREE_AVATAR_IDS[0],
     starterGiftGranted: true,
     starterGiftVersion: STARTER_GIFT_VERSION,
-    dailyClaims: emptyDailyClaims(),
+    dailyClaims: emptyDailyClaims(todayKey),
+    dailyTasks: emptyDailyTasks(todayKey),
+    rareBoxLastFreeAt: null,
+    rareBoxBonusClaims: 0,
+    goodBoxLastFreeAt: null,
     goodBoxFactProgress: 0,
     goodBoxFactUsedIds: [],
+    boxHistory: [],
     recentFactIds: [],
     factRewardSessions: [],
     lastWheelSpinAt: null,
+    bonusWheelSpins: 0,
+    wheelHistory: [],
     processedGameIds: [],
     idempotencyKeys: [],
     transactions: [],
@@ -787,16 +1158,31 @@ export function revokeSessionToken(rawToken: string): void {
   persistStore();
 }
 
-export function updateUserSettings(userId: string, partial: Partial<UserSettings>): StoredUser | null {
+export function updateUserSettings(userId: string, partial: Partial<UserSettings>): {
+  ok: true;
+  user: StoredUser;
+} | {
+  ok: false;
+  status: number;
+  error: string;
+} {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
-  if (!user) return null;
+  if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
 
-  const allowedThemes = new Set(['obsidian-crimson', 'moonlit-violet', 'ashen-gold']);
   const allowedDisplay = new Set(['full', 'compact']);
 
-  if (partial.theme && allowedThemes.has(partial.theme)) {
-    user.settings.theme = partial.theme;
+  if (partial.theme) {
+    if (STAR_PLAN_THEME_IDS.includes(partial.theme) && user.plan !== 'STAR') {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Tema eksklusif ini hanya tersedia untuk pemilik Pelan Star.',
+      };
+    }
+    if (FREE_THEME_IDS.includes(partial.theme) || (STAR_PLAN_THEME_IDS.includes(partial.theme) && user.plan === 'STAR')) {
+      user.settings.theme = partial.theme;
+    }
   }
   if (typeof partial.musicEnabled === 'boolean') {
     user.settings.musicEnabled = partial.musicEnabled;
@@ -815,7 +1201,165 @@ export function updateUserSettings(userId: string, partial: Partial<UserSettings
   }
 
   persistStore();
+  return { ok: true, user };
+}
+
+// --- MASA PENGGUNAAN & HARI AKTIF (HEARTBEAT PELAYAN) ---
+export function recordUserHeartbeat(userId: string): StoredUser | null {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return null;
+
+  const nowMs = Date.now();
+  const todayKey = getServerMalaysiaDateKey(nowMs);
+  recordActiveDay(user, nowMs);
+  ensureCurrentDayTasks(user, nowMs);
+
+  const prevMs = user.lastHeartbeatAtMs;
+  if (typeof prevMs === 'number' && Number.isFinite(prevMs) && nowMs > prevMs) {
+    const elapsedSec = Math.floor((nowMs - prevMs) / 1000);
+    // Had maksimum 60 saat setiap degupan jantung; abaikan jurang > 180s (tab tidak aktif)
+    if (elapsedSec > 0 && elapsedSec <= 180) {
+      const creditSec = Math.min(60, elapsedSec);
+      user.totalPlaytimeSeconds = (user.totalPlaytimeSeconds ?? 0) + creditSec;
+      if (!user.playtimeByDay) user.playtimeByDay = {};
+      user.playtimeByDay[todayKey] = (user.playtimeByDay[todayKey] ?? 0) + creditSec;
+    }
+  }
+  user.lastHeartbeatAtMs = nowMs;
+  persistStore();
   return user;
+}
+
+// --- PELAN STAR (MOD AKSES PROTOTAIP DENGAN RAHSIA PELAYAN) ---
+const starCodeAttempts = new Map<string, { count: number; lockedUntil: number }>();
+
+export function getStarPlanPrototypeStatus(): {
+  prototypeConfigured: boolean;
+  priceLabel: string;
+  benefits: typeof STAR_PLAN_BENEFITS;
+} {
+  const secret = process.env.STAR_PLAN_PROTOTYPE_CODE?.trim() ?? '';
+  return {
+    prototypeConfigured: secret.length > 0,
+    priceLabel: 'RM10 sekali bayar',
+    benefits: STAR_PLAN_BENEFITS,
+  };
+}
+
+export function selectFreePlan(userId: string): StoredUser | null {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return null;
+  user.planSelected = true;
+  persistStore();
+  return user;
+}
+
+function timingSafeStringMatch(input: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(input).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function activateStarPlanPrototype(
+  userId: string,
+  submittedCode: string,
+): { ok: true; user: StoredUser; alreadyActive: boolean; message: string } | { ok: false; status: number; error: string } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
+
+  if (user.plan === 'STAR') {
+    user.planSelected = true;
+    persistStore();
+    return {
+      ok: true,
+      user,
+      alreadyActive: true,
+      message: 'Pelan Star sudah aktif pada akaun anda secara kekal.',
+    };
+  }
+
+  const secret = process.env.STAR_PLAN_PROTOTYPE_CODE?.trim() ?? '';
+  if (!secret) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'Kod akses prototaip belum ditetapkan pada pelayan. Sila tetapkan pemboleh ubah rahsia STAR_PLAN_PROTOTYPE_CODE dalam panel Secrets.',
+    };
+  }
+
+  const nowMs = Date.now();
+  const tracker = starCodeAttempts.get(userId);
+  if (tracker && tracker.lockedUntil > nowMs) {
+    const secs = Math.ceil((tracker.lockedUntil - nowMs) / 1000);
+    return {
+      ok: false,
+      status: 429,
+      error: `Terlalu banyak percubaan gagal. Sila cuba lagi dalam ${secs} saat.`,
+    };
+  }
+
+  const cleanInput = typeof submittedCode === 'string' ? submittedCode.trim() : '';
+  if (!cleanInput || !timingSafeStringMatch(cleanInput, secret)) {
+    const nextCount = (tracker && tracker.lockedUntil <= nowMs ? tracker.count : 0) + 1;
+    const lockedUntil = nextCount >= 5 ? nowMs + 60_000 : 0;
+    starCodeAttempts.set(userId, { count: nextCount >= 5 ? 0 : nextCount, lockedUntil });
+    return {
+      ok: false,
+      status: 403,
+      error:
+        lockedUntil > 0
+          ? 'Kod akses tidak sah sebanyak 5 kali. Sila tunggu 60 saat sebelum mencuba semula.'
+          : 'Kod akses tidak sah. Sila semak semula kod prototaip anda.',
+    };
+  }
+
+  starCodeAttempts.delete(userId);
+  user.plan = 'STAR';
+  user.planSelected = true;
+  user.starPlanSource = 'PROTOTYPE';
+  user.starPlanActivatedAt = new Date(nowMs).toISOString();
+
+  // Beri semua manfaat Pelan Star TEPAT SEKALI bagi setiap akaun
+  if (!user.starPlanGrantClaimed) {
+    addStars(user, STAR_PLAN_BENEFITS.stars);
+    addEarnedDiamonds(user, STAR_PLAN_BENEFITS.diamonds);
+    user.adsTickets += STAR_PLAN_BENEFITS.adsTickets;
+    user.bonusWheelSpins = (user.bonusWheelSpins ?? 0) + STAR_PLAN_BENEFITS.luckyWheelSpins;
+    user.inventory.directionArrow = (user.inventory.directionArrow ?? 0) + STAR_PLAN_BENEFITS.directionArrow;
+    user.inventory.wordClue = (user.inventory.wordClue ?? 0) + STAR_PLAN_BENEFITS.wordClue;
+    for (const r of ALL_BASIC_ROLES) {
+      user.roleCharacters[r].cards += STAR_PLAN_BENEFITS.roleCardsEach;
+    }
+    user.rareBoxBonusClaims = (user.rareBoxBonusClaims ?? 0) + STAR_PLAN_BENEFITS.rareBoxClaims;
+    for (const aid of STAR_PLAN_AVATAR_IDS) {
+      if (!user.ownedAvatars.includes(aid)) {
+        user.ownedAvatars.push(aid);
+      }
+    }
+    user.starPlanGrantClaimed = true;
+    logTx(
+      user,
+      'STAR_PLAN_GRANT',
+      'Pengaktifan Pelan Star (Akses Prototaip): +1,000 Star, +30 Diamond, +5 Tiket, +5 Pusingan Roda, +3 setiap Kuasa Khas, +6 Kad Role, +3 Tuntutan Kotak Rare, Avatar & Tema Eksklusif.',
+      {
+        stars: STAR_PLAN_BENEFITS.stars,
+        diamonds: STAR_PLAN_BENEFITS.diamonds,
+        adsTickets: STAR_PLAN_BENEFITS.adsTickets,
+      },
+    );
+  }
+
+  persistStore();
+  return {
+    ok: true,
+    user,
+    alreadyActive: false,
+    message: 'Tahniah! Pelan Star telah diaktifkan secara kekal dan semua manfaat telah dimasukkan ke akaun anda.',
+  };
 }
 
 export function markUserTutorialSeen(
@@ -857,13 +1401,15 @@ export function recordGameOutcome(
   const starsEarned = payload.won ? MATCH_WIN_STARS : MATCH_LOSS_STARS;
 
   user.totalGames += 1;
+  incrementTaskMetric(user, 'GAMES_PLAYED', 1);
   if (payload.won) {
     user.wins += 1;
-    user.stars += starsEarned;
+    addStars(user, starsEarned);
+    incrementTaskMetric(user, 'GAMES_WON', 1);
     if (payload.winningTeam === 'GOOD') user.winsByTeam.good += 1;
     if (payload.winningTeam === 'EVIL') user.winsByTeam.evil += 1;
     if (payload.winningTeam === 'JOKER') user.winsByTeam.neutral += 1;
-    logTx(user, 'MATCH_WIN', 'Ganjaran kemenangan Offline Mode.', { stars: starsEarned });
+    logTx(user, 'MATCH_WIN', 'Ganjaran kemenangan Mod Luar Talian.', { stars: starsEarned });
   } else {
     user.losses += 1;
   }
@@ -930,16 +1476,8 @@ export function purchaseShopPackage(
     };
   }
 
-  user.diamonds -= pkg.priceValue;
-  // Deduct earnedDiamonds first if spent on non-box currency exchange
-  const fromEarned = Math.min(user.earnedDiamonds, pkg.priceValue);
-  user.earnedDiamonds -= fromEarned;
-  const remaining = pkg.priceValue - fromEarned;
-  if (remaining > 0) {
-    user.paidDiamonds = Math.max(0, user.paidDiamonds - remaining);
-  }
-
-  user.stars += pkg.rewardAmount;
+  deductTotalDiamonds(user, pkg.priceValue);
+  addStars(user, pkg.rewardAmount);
   logTx(
     user,
     'SHOP_BUY',
@@ -1015,9 +1553,10 @@ export function consumePowerUp(
   return { ok: true, user };
 }
 
-// --- LUCKY WHEEL (SERVER TIME 24H, EXACT 50% STAR / 30% DIAMOND / 20% ADS TICKET) ---
+// --- RODA BERTUAH (MASA PELAYAN 24 JAM, BONUS SPIN & TIKET IKLAN) ---
 export function spinLuckyWheel(
   userId: string,
+  method: 'FREE' | 'BONUS' | 'ADS_TICKET' = 'FREE',
   idempotencyKey?: string,
 ): { ok: true; result: WheelSpinResult } | { ok: false; status: number; error: string } {
   const store = ensureStoreLoaded();
@@ -1025,11 +1564,28 @@ export function spinLuckyWheel(
   if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
 
   const nowMs = Date.now();
-  if (user.lastWheelSpinAt !== null && nowMs < user.lastWheelSpinAt + LUCKY_WHEEL_COOLDOWN_MS) {
+  const freeReady =
+    user.lastWheelSpinAt === null || nowMs >= user.lastWheelSpinAt + LUCKY_WHEEL_COOLDOWN_MS;
+
+  if (method === 'FREE' && !freeReady) {
     return {
       ok: false,
       status: 429,
-      error: 'Pusingan percuma harian sudah digunakan. Sila tunggu reset tepat 24 jam.',
+      error: 'Pusingan percuma harian sudah digunakan. Gunakan Pusingan Bonus, Fact Reward 30 saat atau 1 Tiket Iklan.',
+    };
+  }
+  if (method === 'BONUS' && (user.bonusWheelSpins ?? 0) < 1) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Anda tidak mempunyai pusingan bonus yang mencukupi.',
+    };
+  }
+  if (method === 'ADS_TICKET' && user.adsTickets < LUCKY_WHEEL_TICKET_COST) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Tiket Iklan tidak mencukupi (perlukan ${LUCKY_WHEEL_TICKET_COST} tiket).`,
     };
   }
 
@@ -1037,16 +1593,24 @@ export function spinLuckyWheel(
     return { ok: false, status: 409, error: 'Pusingan sedang diproses.' };
   }
 
-  // Exact probability roll: 0..49 Star (50%), 50..79 Diamond (30%), 80..99 Ads Ticket (20%)
+  // Potong sumber pusingan secara atomik
+  if (method === 'FREE') {
+    user.lastWheelSpinAt = nowMs;
+  } else if (method === 'BONUS') {
+    user.bonusWheelSpins = Math.max(0, (user.bonusWheelSpins ?? 0) - 1);
+  } else {
+    user.adsTickets -= LUCKY_WHEEL_TICKET_COST;
+  }
+
+  // Kebarangkalian tepat: 0..49 Star (50%), 50..79 Diamond (30%), 80..99 Tiket Iklan (20%)
   const roll = crypto.randomInt(0, 100);
   const targetCurrency = roll < 50 ? 'STAR' : roll < 80 ? 'DIAMOND' : 'ADS_TICKET';
   const candidates = LUCKY_WHEEL_SLICES.filter((s) => s.rewardCurrency === targetCurrency);
   const slice = candidates[crypto.randomInt(0, candidates.length)];
 
-  user.lastWheelSpinAt = nowMs;
   const deltas: EconomyTransaction['deltas'] = {};
   if (slice.rewardCurrency === 'STAR') {
-    user.stars += slice.amount;
+    addStars(user, slice.amount);
     deltas.stars = slice.amount;
   } else if (slice.rewardCurrency === 'DIAMOND') {
     addEarnedDiamonds(user, slice.amount);
@@ -1056,7 +1620,17 @@ export function spinLuckyWheel(
     deltas.adsTickets = slice.amount;
   }
 
-  logTx(user, 'WHEEL_SPIN', `Lucky Wheel: memperoleh ${slice.label}.`, deltas);
+  incrementTaskMetric(user, 'WHEEL_SPUN', 1, nowMs);
+  recordWheelHistory(user, {
+    rewardCurrency: slice.rewardCurrency,
+    amount: slice.amount,
+    label: slice.label,
+    method,
+  });
+
+  const methodLabel =
+    method === 'FREE' ? 'Percuma' : method === 'BONUS' ? 'Bonus' : 'Tiket Iklan';
+  logTx(user, 'WHEEL_SPIN', `Roda Bertuah (${methodLabel}): memperoleh ${slice.label}.`, deltas);
   persistStore();
 
   return {
@@ -1066,6 +1640,7 @@ export function spinLuckyWheel(
       rewardCurrency: slice.rewardCurrency,
       amount: slice.amount,
       label: slice.label,
+      method,
       user: toPublicProfile(user),
     },
   };
@@ -1105,7 +1680,7 @@ export function claimDailyStar(
       };
     }
     claims.starFreeClaimed = true;
-    user.stars += DAILY_FREE_STAR_AMOUNT;
+    addStars(user, DAILY_FREE_STAR_AMOUNT);
     logTx(user, 'DAILY_STAR_FREE', `Tuntutan harian percuma: +${DAILY_FREE_STAR_AMOUNT} Star.`, {
       stars: DAILY_FREE_STAR_AMOUNT,
     });
@@ -1130,17 +1705,17 @@ export function claimDailyStar(
     return {
       ok: false,
       status: 400,
-      error: 'Anda tidak mempunyai Ads Ticket yang mencukupi.',
+      error: 'Anda tidak mempunyai Tiket Iklan yang mencukupi.',
     };
   }
 
   user.adsTickets -= 1;
   claims.starAdClaimed = true;
-  user.stars += DAILY_AD_STAR_AMOUNT;
+  addStars(user, DAILY_AD_STAR_AMOUNT);
   logTx(
     user,
     'DAILY_STAR_TICKET',
-    `Tuntutan harian tambahan (1 Ads Ticket): +${DAILY_AD_STAR_AMOUNT} Star.`,
+    `Tuntutan harian tambahan (1 Tiket Iklan): +${DAILY_AD_STAR_AMOUNT} Star.`,
     { stars: DAILY_AD_STAR_AMOUNT, adsTickets: -1 },
   );
   persistStore();
@@ -1152,10 +1727,10 @@ export function claimDailyStar(
   };
 }
 
-// --- SHARED BOX ROLL HELPERS ---
+// --- FUNGSI ROLL KOTAK KONGSI ---
 function rollRareBoxReward(
   user: StoredUser,
-  method: 'FREE' | 'ADS_TICKET' | 'FACT_REWARD',
+  method: 'FREE' | 'BONUS' | 'ADS_TICKET' | 'FACT_REWARD',
 ): BoxOpenResult {
   const stars = crypto.randomInt(RARE_BOX_CONFIG.starMin, RARE_BOX_CONFIG.starMax + 1);
   const diamonds =
@@ -1167,27 +1742,28 @@ function rollRareBoxReward(
       ? RARE_BOX_CONFIG.adsTicketAmount
       : 0;
 
-  user.stars += stars;
+  addStars(user, stars);
   if (diamonds > 0) addEarnedDiamonds(user, diamonds);
   if (adsTickets > 0) user.adsTickets += adsTickets;
+  incrementTaskMetric(user, 'BOX_OPENED', 1);
+
+  const summary = `+${stars} Star${diamonds > 0 ? `, +${diamonds} Diamond` : ''}${adsTickets > 0 ? `, +${adsTickets} Tiket` : ''}`;
+  recordBoxHistory(user, { boxId: 'RARE', method, summary });
 
   const txType: EconomyTransaction['type'] =
     method === 'FREE'
       ? 'BOX_RARE_FREE'
+      : method === 'BONUS'
+      ? 'BOX_RARE_BONUS'
       : method === 'FACT_REWARD'
       ? 'BOX_RARE_FACT'
       : 'BOX_RARE_TICKET';
 
-  logTx(
-    user,
-    txType,
-    `Membuka Rare Box (${method}): +${stars} Star${diamonds > 0 ? `, +${diamonds} Diamond` : ''}${adsTickets > 0 ? `, +${adsTickets} Tiket` : ''}.`,
-    {
-      stars,
-      diamonds: diamonds || undefined,
-      adsTickets: (adsTickets - (method === 'ADS_TICKET' ? 1 : 0)) || undefined,
-    },
-  );
+  logTx(user, txType, `Membuka Kotak Rare (${method}): ${summary}.`, {
+    stars,
+    diamonds: diamonds || undefined,
+    adsTickets: (adsTickets - (method === 'ADS_TICKET' ? 1 : 0)) || undefined,
+  });
   persistStore();
 
   return {
@@ -1210,10 +1786,14 @@ function rollGoodBoxReward(
       ? GOOD_BOX_CONFIG.adsTicketAmount
       : 0;
 
-  user.stars += stars;
+  addStars(user, stars);
   addEarnedDiamonds(user, diamonds);
   user.roleCharacters[roleCard].cards += 1;
   if (adsTickets > 0) user.adsTickets += adsTickets;
+  incrementTaskMetric(user, 'BOX_OPENED', 1);
+
+  const summary = `+${stars} Star, +${diamonds} Diamond, +1 Kad ${roleCard}${adsTickets > 0 ? `, +${adsTickets} Tiket` : ''}`;
+  recordBoxHistory(user, { boxId: 'GOOD', method, summary });
 
   const txType: EconomyTransaction['type'] =
     method === 'FREE'
@@ -1224,24 +1804,95 @@ function rollGoodBoxReward(
       ? 'BOX_GOOD_FACT'
       : 'BOX_GOOD_TICKET';
 
-  logTx(
-    user,
-    txType,
-    `Membuka Good Box (${method}): +${stars} Star, +${diamonds} Diamond, +1 Kad ${roleCard}${adsTickets > 0 ? `, +${adsTickets} Tiket` : ''}.`,
-    {
-      stars,
-      diamonds: diamonds - (method === 'DIAMOND' ? GOOD_BOX_CONFIG.diamondCostAfterFree : 0),
-      adsTickets:
-        adsTickets - (method === 'ADS_TICKET' ? GOOD_BOX_CONFIG.adsTicketCostAfterFree : 0) ||
-        undefined,
-    },
-  );
+  logTx(user, txType, `Membuka Kotak Good (${method}): ${summary}.`, {
+    stars,
+    diamonds: diamonds - (method === 'DIAMOND' ? GOOD_BOX_CONFIG.diamondCostAfterFree : 0),
+    adsTickets:
+      adsTickets - (method === 'ADS_TICKET' ? GOOD_BOX_CONFIG.adsTicketCostAfterFree : 0) ||
+      undefined,
+  });
   persistStore();
 
   return {
     boxId: 'GOOD',
     method,
-    rewards: { stars, diamonds, adsTickets, roleCard },
+    rewards: { stars, diamonds, adsTickets, roleCard, roleCards: [roleCard] },
+    user: toPublicProfile(user),
+  };
+}
+
+function rollLegendBoxReward(user: StoredUser): BoxOpenResult {
+  // 100% ganjaran terjamin
+  const stars = crypto.randomInt(LEGEND_BOX_CONFIG.starMin, LEGEND_BOX_CONFIG.starMax + 1);
+  const baseDiamonds = crypto.randomInt(LEGEND_BOX_CONFIG.diamondMin, LEGEND_BOX_CONFIG.diamondMax + 1);
+  const roleCards: RoleId[] = [];
+  for (let i = 0; i < LEGEND_BOX_CONFIG.roleCardsCount; i += 1) {
+    roleCards.push(ALL_BASIC_ROLES[crypto.randomInt(0, ALL_BASIC_ROLES.length)]);
+  }
+
+  // Roll tambahan berasingan: 20% Tiket Iklan
+  const adsTickets =
+    crypto.randomInt(0, 100) < LEGEND_BOX_CONFIG.adsTicketChancePercent
+      ? LEGEND_BOX_CONFIG.adsTicketAmount
+      : 0;
+
+  // Roll tambahan berasingan: 5% Avatar Legenda atau lebih tinggi (tidak pernah di bawah Legenda)
+  let avatarAwarded: string | null = null;
+  let avatarDuplicateBonusDiamonds = 0;
+  const hitAvatarRoll = crypto.randomInt(0, 100) < LEGEND_BOX_CONFIG.legendAvatarChancePercent;
+  if (hitAvatarRoll && LEGEND_BOX_AVATAR_IDS.length > 0) {
+    const unowned = LEGEND_BOX_AVATAR_IDS.filter((id) => !user.ownedAvatars.includes(id));
+    if (unowned.length > 0) {
+      avatarAwarded = unowned[crypto.randomInt(0, unowned.length)];
+      user.ownedAvatars.push(avatarAwarded);
+    } else {
+      // Semua avatar Legenda/Mitos sudah dimiliki — tukar dengan bonus Diamond
+      avatarDuplicateBonusDiamonds = LEGEND_BOX_CONFIG.duplicateAvatarBonusDiamonds;
+    }
+  }
+
+  const totalDiamondsReward = baseDiamonds + avatarDuplicateBonusDiamonds;
+  addStars(user, stars);
+  addEarnedDiamonds(user, totalDiamondsReward);
+  for (const r of roleCards) {
+    user.roleCharacters[r].cards += 1;
+  }
+  if (adsTickets > 0) user.adsTickets += adsTickets;
+  incrementTaskMetric(user, 'BOX_OPENED', 1);
+
+  const avatarName = avatarAwarded
+    ? AVATAR_CATALOG.find((a) => a.id === avatarAwarded)?.name ?? avatarAwarded
+    : null;
+  const summaryParts = [
+    `+${stars} Star`,
+    `+${totalDiamondsReward} Diamond`,
+    `+2 Kad (${roleCards.join(', ')})`,
+  ];
+  if (adsTickets > 0) summaryParts.push(`+${adsTickets} Tiket`);
+  if (avatarName) summaryParts.push(`Avatar ${avatarName}`);
+  if (avatarDuplicateBonusDiamonds > 0) summaryParts.push(`+${avatarDuplicateBonusDiamonds} DM (ganti pendua)`);
+  const summary = summaryParts.join(', ');
+
+  recordBoxHistory(user, { boxId: 'LEGENDS', method: 'DIAMOND', summary });
+  logTx(user, 'BOX_LEGEND_DIAMOND', `Membuka Kotak Legenda (200 Diamond): ${summary}.`, {
+    stars,
+    diamonds: totalDiamondsReward - LEGEND_BOX_CONFIG.diamondCost,
+    adsTickets: adsTickets || undefined,
+  });
+  persistStore();
+
+  return {
+    boxId: 'LEGENDS',
+    method: 'DIAMOND',
+    rewards: {
+      stars,
+      diamonds: totalDiamondsReward,
+      adsTickets,
+      roleCard: roleCards[0] ?? null,
+      roleCards,
+      avatarAwarded,
+      avatarDuplicateBonusDiamonds,
+    },
     user: toPublicProfile(user),
   };
 }
@@ -1407,6 +2058,7 @@ export function claimFactRewardSession(
   session.status = 'COMPLETED';
   session.completedAtMs = nowMs;
   session.consumed = true;
+  incrementTaskMetric(user, 'FACT_COMPLETED', 1, nowMs);
 
   if (session.purpose === 'DAILY_STAR') {
     if (claims.starAdClaimed) {
@@ -1418,7 +2070,7 @@ export function claimFactRewardSession(
       };
     }
     claims.starAdClaimed = true;
-    user.stars += DAILY_AD_STAR_AMOUNT;
+    addStars(user, DAILY_AD_STAR_AMOUNT);
     logTx(
       user,
       'DAILY_STAR_FACT',
@@ -1437,6 +2089,26 @@ export function claimFactRewardSession(
     };
   }
 
+  if (session.purpose === 'LUCKY_WHEEL') {
+    user.bonusWheelSpins = (user.bonusWheelSpins ?? 0) + 1;
+    logTx(
+      user,
+      'WHEEL_BONUS_FACT',
+      'Fact Reward 30s: +1 Pusingan Bonus Roda Bertuah.',
+      {},
+    );
+    persistStore();
+    return {
+      ok: true,
+      result: {
+        purpose: 'LUCKY_WHEEL',
+        wheelBonusAdded: 1,
+        message: 'Tahniah! +1 pusingan bonus Roda Bertuah telah ditambah ke akaun anda.',
+        user: toPublicProfile(user),
+      },
+    };
+  }
+
   if (session.purpose === 'RARE_BOX') {
     const boxResult = rollRareBoxReward(user, 'FACT_REWARD');
     return {
@@ -1444,13 +2116,13 @@ export function claimFactRewardSession(
       result: {
         purpose: 'RARE_BOX',
         boxResult,
-        message: 'Tahniah! Sesi bacaan disahkan dan Rare Box berjaya dibuka.',
+        message: 'Tahniah! Sesi bacaan disahkan dan Kotak Rare berjaya dibuka.',
         user: boxResult.user,
       },
     };
   }
 
-  // GOOD_BOX: increment banked session counter (0 -> 5)
+  // GOOD_BOX: tambah kiraan sesi terkumpul (0 -> 5)
   const factTitle = getFactById(session.factId)?.title ?? 'Fakta Menarik';
   user.goodBoxFactProgress = Math.min(
     GOOD_BOX_FACT_SESSIONS_REQUIRED,
@@ -1462,7 +2134,7 @@ export function claimFactRewardSession(
   logTx(
     user,
     'FACT_GOOD_BOX_SESSION',
-    `Sesi Fact Reward Good Box (${user.goodBoxFactProgress}/${GOOD_BOX_FACT_SESSIONS_REQUIRED}): ${factTitle}.`,
+    `Sesi Fact Reward Kotak Good (${user.goodBoxFactProgress}/${GOOD_BOX_FACT_SESSIONS_REQUIRED}): ${factTitle}.`,
     {},
   );
   persistStore();
@@ -1475,36 +2147,49 @@ export function claimFactRewardSession(
       goodBoxProgress: user.goodBoxFactProgress,
       goodBoxRequired: GOOD_BOX_FACT_SESSIONS_REQUIRED,
       message: ready
-        ? 'Tahniah! Semua 5/5 sesi selesai. Butang OPEN GOOD BOX kini aktif!'
+        ? 'Tahniah! Semua 5/5 sesi selesai. Butang BUKA KOTAK GOOD kini aktif!'
         : `Sesi ${user.goodBoxFactProgress}/${GOOD_BOX_FACT_SESSIONS_REQUIRED} selesai dan direkodkan!`,
       user: toPublicProfile(user),
     },
   };
 }
 
-// --- BOX SYSTEM (RARE / GOOD / LEGENDS LOCKED) ---
+// --- SISTEM KOTAK (RARE / GOOD / LEGENDA) ---
 export function openRewardBox(
   userId: string,
   boxId: BoxId,
-  method: 'FREE' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD',
+  method: 'FREE' | 'BONUS' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD',
   idempotencyKey?: string,
 ): { ok: true; result: BoxOpenResult } | { ok: false; status: number; error: string } {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
   if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
 
-  if (boxId === 'LEGENDS') {
-    return {
-      ok: false,
-      status: 403,
-      error: 'Legends Box belum tersedia — COMING SOON.',
-    };
-  }
-
-  const claims = ensureCurrentDayClaims(user, Date.now());
-
+  const nowMs = Date.now();
   if (!checkAndRecordIdempotency(user, idempotencyKey)) {
     return { ok: false, status: 409, error: 'Pembukaan kotak telah diproses.' };
+  }
+
+  // KOTAK LEGENDA — TEPAT 200 DIAMOND, TIADA PERCUMA / IKLAN / RESET
+  if (boxId === 'LEGENDS') {
+    if (method !== 'DIAMOND') {
+      return {
+        ok: false,
+        status: 400,
+        error: `Kotak Legenda hanya boleh dibuka menggunakan tepat ${LEGEND_BOX_CONFIG.diamondCost} Diamond.`,
+      };
+    }
+    if (!deductTotalDiamonds(user, LEGEND_BOX_CONFIG.diamondCost)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Diamond tidak mencukupi. Anda perlukan tepat ${LEGEND_BOX_CONFIG.diamondCost} Diamond untuk membuka Kotak Legenda.`,
+      };
+    }
+    return {
+      ok: true,
+      result: rollLegendBoxReward(user),
+    };
   }
 
   if (boxId === 'RARE') {
@@ -1512,24 +2197,36 @@ export function openRewardBox(
       return {
         ok: false,
         status: 400,
-        error: 'Untuk membuka Rare Box melalui Fact Reward, sila lengkapkan sesi bacaan 30 saat terlebih dahulu.',
+        error: 'Untuk membuka Kotak Rare melalui Fact Reward, sila lengkapkan sesi bacaan 30 saat terlebih dahulu.',
       };
     }
     if (method === 'FREE') {
-      if (claims.rareBoxFreeClaimed) {
+      if (!isBoxFreeReady(user.rareBoxLastFreeAt, user.plan, 'RARE', nowMs)) {
         return {
           ok: false,
           status: 409,
-          error: 'Rare Box percuma hari ini telah dituntut. Gunakan Fact Reward 30 saat atau 1 Ads Ticket.',
+          error:
+            user.plan === 'STAR'
+              ? 'Kotak Rare percuma sedang berehat (reset 1 jam bagi Pelan Star). Gunakan tuntutan bonus, Fact Reward atau 1 Tiket Iklan.'
+              : 'Kotak Rare percuma sedang berehat (reset 24 jam). Gunakan Fact Reward 30 saat atau 1 Tiket Iklan.',
         };
       }
-      claims.rareBoxFreeClaimed = true;
+      user.rareBoxLastFreeAt = nowMs;
+    } else if (method === 'BONUS') {
+      if ((user.rareBoxBonusClaims ?? 0) < 1) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'Anda tidak mempunyai tuntutan bonus Kotak Rare yang mencukupi.',
+        };
+      }
+      user.rareBoxBonusClaims = Math.max(0, (user.rareBoxBonusClaims ?? 0) - 1);
     } else if (method === 'ADS_TICKET') {
       if (user.adsTickets < RARE_BOX_CONFIG.adsTicketCostAfterFree) {
         return {
           ok: false,
           status: 400,
-          error: 'Ads Ticket tidak mencukupi untuk membuka Rare Box.',
+          error: 'Tiket Iklan tidak mencukupi untuk membuka Kotak Rare.',
         };
       }
       user.adsTickets -= RARE_BOX_CONFIG.adsTicketCostAfterFree;
@@ -1537,7 +2234,7 @@ export function openRewardBox(
       return {
         ok: false,
         status: 400,
-        error: 'Rare Box tidak menyokong pembelian menggunakan Diamond.',
+        error: 'Kotak Rare tidak menyokong pembelian menggunakan Diamond.',
       };
     }
 
@@ -1547,16 +2244,19 @@ export function openRewardBox(
     };
   }
 
-  // GOOD BOX
+  // KOTAK GOOD (reset bebas: 5 jam bagi Pelan Star, 24 jam bagi Pelan Percuma)
   if (method === 'FREE') {
-    if (claims.goodBoxFreeClaimed) {
+    if (!isBoxFreeReady(user.goodBoxLastFreeAt, user.plan, 'GOOD', nowMs)) {
       return {
         ok: false,
         status: 409,
-        error: 'Good Box percuma hari ini telah dituntut. Gunakan 100 Diamond (diperoleh), 5 sesi Fact Reward atau 5 Ads Ticket.',
+        error:
+          user.plan === 'STAR'
+            ? 'Kotak Good percuma sedang berehat (reset 5 jam bagi Pelan Star). Gunakan 100 Diamond, 5 sesi Fact Reward atau 5 Tiket Iklan.'
+            : 'Kotak Good percuma sedang berehat (reset 24 jam). Gunakan 100 Diamond, 5 sesi Fact Reward atau 5 Tiket Iklan.',
       };
     }
-    claims.goodBoxFreeClaimed = true;
+    user.goodBoxLastFreeAt = nowMs;
   } else if (method === 'FACT_REWARD') {
     if (user.goodBoxFactProgress < GOOD_BOX_FACT_SESSIONS_REQUIRED) {
       return {
@@ -1568,12 +2268,11 @@ export function openRewardBox(
     user.goodBoxFactProgress = 0;
     user.goodBoxFactUsedIds = [];
   } else if (method === 'DIAMOND') {
-    // Policy safeguard: disallow real-money-purchased Diamonds on random boxes
     if (user.earnedDiamonds < GOOD_BOX_CONFIG.diamondCostAfterFree) {
       return {
         ok: false,
         status: 400,
-        error: `Diamond yang diperoleh secara percuma tidak mencukupi (perlukan ${GOOD_BOX_CONFIG.diamondCostAfterFree} Diamond).`,
+        error: `Diamond yang diperoleh tidak mencukupi (perlukan ${GOOD_BOX_CONFIG.diamondCostAfterFree} Diamond).`,
       };
     }
     user.diamonds -= GOOD_BOX_CONFIG.diamondCostAfterFree;
@@ -1583,15 +2282,118 @@ export function openRewardBox(
       return {
         ok: false,
         status: 400,
-        error: `Ads Ticket tidak mencukupi (perlukan ${GOOD_BOX_CONFIG.adsTicketCostAfterFree} Ads Ticket).`,
+        error: `Tiket Iklan tidak mencukupi (perlukan ${GOOD_BOX_CONFIG.adsTicketCostAfterFree} Tiket Iklan).`,
       };
     }
     user.adsTickets -= GOOD_BOX_CONFIG.adsTicketCostAfterFree;
+  } else {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Kaedah pembukaan Kotak Good tidak sah.',
+    };
   }
 
   return {
     ok: true,
     result: rollGoodBoxReward(user, method),
+  };
+}
+
+// --- SISTEM TUGASAN HARIAN (5 TUGASAN STAR + 3 TUGASAN DIAMOND) ---
+export function claimDailyTask(
+  userId: string,
+  taskId: string,
+  idempotencyKey?: string,
+): { ok: true; user: StoredUser; message: string } | { ok: false; status: number; error: string } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
+
+  const def = ALL_DAILY_TASKS.find((t) => t.id === taskId);
+  if (!def) return { ok: false, status: 400, error: 'Tugasan tidak ditemui.' };
+
+  const nowMs = Date.now();
+  const t = ensureCurrentDayTasks(user, nowMs);
+  if (t.claimedIds.includes(taskId)) {
+    return { ok: false, status: 409, error: 'Ganjaran tugasan ini sudah dituntut.' };
+  }
+
+  const progress = t.counters[def.metric] ?? 0;
+  if (progress < def.target) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Tugasan belum selesai (${progress}/${def.target}).`,
+    };
+  }
+
+  if (!checkAndRecordIdempotency(user, idempotencyKey)) {
+    return { ok: false, status: 409, error: 'Tuntutan sedang diproses.' };
+  }
+
+  t.claimedIds.push(taskId);
+  const deltas: EconomyTransaction['deltas'] = {};
+  if (def.rewardStars > 0) {
+    addStars(user, def.rewardStars);
+    deltas.stars = def.rewardStars;
+  }
+  if (def.rewardDiamonds > 0) {
+    addEarnedDiamonds(user, def.rewardDiamonds);
+    deltas.diamonds = def.rewardDiamonds;
+  }
+
+  const rewardText =
+    def.rewardStars > 0 ? `+${def.rewardStars} Star` : `+${def.rewardDiamonds} Diamond`;
+  logTx(user, 'TASK_REWARD', `Ganjaran tugasan "${def.title}": ${rewardText}.`, deltas);
+  persistStore();
+
+  return {
+    ok: true,
+    user,
+    message: `Tahniah! Tugasan "${def.title}" selesai — anda menerima ${rewardText}.`,
+  };
+}
+
+export function claimDiamondBonusTicket(
+  userId: string,
+  idempotencyKey?: string,
+): { ok: true; user: StoredUser; message: string } | { ok: false; status: number; error: string } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
+
+  const nowMs = Date.now();
+  const t = ensureCurrentDayTasks(user, nowMs);
+  if (t.diamondBonusClaimed) {
+    return { ok: false, status: 409, error: 'Bonus Tiket Iklan hari ini sudah dituntut.' };
+  }
+  const allDone = DAILY_DIAMOND_TASKS.every((def) => (t.counters[def.metric] ?? 0) >= def.target);
+  if (!allDone) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Selesaikan ketiga-tiga Tugasan Diamond terlebih dahulu untuk membuka bonus +1 Tiket Iklan.',
+    };
+  }
+  if (!checkAndRecordIdempotency(user, idempotencyKey)) {
+    return { ok: false, status: 409, error: 'Tuntutan bonus sedang diproses.' };
+  }
+
+  t.diamondBonusClaimed = true;
+  user.adsTickets += DIAMOND_TASKS_BONUS_TICKETS;
+  logTx(
+    user,
+    'TASK_DIAMOND_BONUS',
+    `Bonus melengkapkan semua 3 Tugasan Diamond: +${DIAMOND_TASKS_BONUS_TICKETS} Tiket Iklan.`,
+    { adsTickets: DIAMOND_TASKS_BONUS_TICKETS },
+  );
+  persistStore();
+
+  return {
+    ok: true,
+    user,
+    message: `Tahniah! Bonus +${DIAMOND_TASKS_BONUS_TICKETS} Tiket Iklan telah dimasukkan ke akaun anda.`,
   };
 }
 
@@ -1712,7 +2514,7 @@ export function upgradeRoleLevel(
   };
 }
 
-// --- AVATAR SHOP ---
+// --- KEDAI AVATAR (RARITY, DIAMOND <= 100, KOTAK LEGENDA, PELAN STAR) ---
 export function buyAvatar(
   userId: string,
   avatarId: string,
@@ -1729,22 +2531,44 @@ export function buyAvatar(
     return { ok: true, user, message: 'Avatar ini sudah menjadi milik anda.' };
   }
 
+  if (avatar.obtainMethod === 'LEGEND_BOX') {
+    return {
+      ok: false,
+      status: 403,
+      error: `Avatar ${avatar.name} hanya boleh diperoleh melalui Kotak Legenda.`,
+    };
+  }
+  if (avatar.obtainMethod === 'STAR_PLAN') {
+    return {
+      ok: false,
+      status: 403,
+      error: `Avatar ${avatar.name} eksklusif bagi pemilik Pelan Star sahaja.`,
+    };
+  }
+  if (avatar.obtainMethod === 'FREE' || avatar.diamondPrice <= 0) {
+    user.ownedAvatars.push(avatarId);
+    user.selectedAvatarId = avatarId;
+    persistStore();
+    return { ok: true, user, message: `Avatar ${avatar.name} telah dibuka dan dipasang.` };
+  }
+
   if (!checkAndRecordIdempotency(user, idempotencyKey)) {
     return { ok: true, user, message: 'Pembelian sedang diproses.' };
   }
 
-  if (user.stars < avatar.starPrice) {
+  if (!deductTotalDiamonds(user, avatar.diamondPrice)) {
     return {
       ok: false,
       status: 400,
-      error: `Star tidak mencukupi. Anda perlukan ${avatar.starPrice} Star untuk ${avatar.name}.`,
+      error: `Diamond tidak mencukupi. Anda perlukan ${avatar.diamondPrice} Diamond untuk ${avatar.name}.`,
     };
   }
 
-  user.stars -= avatar.starPrice;
   user.ownedAvatars.push(avatarId);
   user.selectedAvatarId = avatarId;
-  logTx(user, 'AVATAR_BUY', `Membeli avatar ${avatar.name}.`, { stars: -avatar.starPrice });
+  logTx(user, 'AVATAR_BUY', `Membeli avatar ${avatar.name} (${avatar.diamondPrice} Diamond).`, {
+    diamonds: -avatar.diamondPrice,
+  });
   persistStore();
 
   return {
@@ -1764,6 +2588,10 @@ export function equipAvatar(
 
   const avatar = AVATAR_CATALOG.find((a) => a.id === avatarId);
   if (!avatar) return { ok: false, status: 400, error: 'Avatar tidak ditemui.' };
+
+  if (avatar.obtainMethod === 'STAR_PLAN' && user.plan !== 'STAR') {
+    return { ok: false, status: 403, error: 'Avatar ini eksklusif bagi pemilik Pelan Star.' };
+  }
 
   if (!user.ownedAvatars.includes(avatarId)) {
     return { ok: false, status: 403, error: 'Anda belum memiliki avatar ini.' };
@@ -1859,13 +2687,15 @@ export function recordOnlineGameOutcome(
 
   const starsEarned = payload.won ? ONLINE_WIN_STARS : ONLINE_LOSS_STARS;
   user.totalGames += 1;
+  incrementTaskMetric(user, 'GAMES_PLAYED', 1);
   if (payload.won) {
     user.wins += 1;
-    user.stars += starsEarned;
+    addStars(user, starsEarned);
+    incrementTaskMetric(user, 'GAMES_WON', 1);
     if (payload.winningTeam === 'GOOD') user.winsByTeam.good += 1;
     if (payload.winningTeam === 'EVIL') user.winsByTeam.evil += 1;
     if (payload.winningTeam === 'JOKER') user.winsByTeam.neutral += 1;
-    logTx(user, 'ONLINE_MATCH_WIN', 'Ganjaran kemenangan Online Mode.', { stars: starsEarned });
+    logTx(user, 'ONLINE_MATCH_WIN', 'Ganjaran kemenangan Mod Dalam Talian.', { stars: starsEarned });
   } else {
     user.losses += 1;
   }

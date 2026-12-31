@@ -22,7 +22,7 @@ export const CurrencyBar: React.FC<{
       {!compact && <span className="text-xs text-sky-200/75">Diamond</span>}
     </div>
     <span aria-hidden="true" className="text-white/15">·</span>
-    <div className="flex items-center gap-1.5 text-purple-300" title="Ads Ticket">
+    <div className="flex items-center gap-1.5 text-purple-300" title="Tiket Iklan">
       <Ticket className={`${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} text-purple-400`} />
       <span className="font-semibold tabular-nums">{user.adsTickets}</span>
       {!compact && <span className="text-xs text-purple-200/75">Tiket</span>}

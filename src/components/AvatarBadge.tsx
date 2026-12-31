@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Crown,
   Eye,
@@ -49,6 +49,8 @@ export const OwnedAvatarBadge: React.FC<{
   isHuman?: boolean;
 }> = ({ avatarId, size = 'md', alive = true, isHuman = false }) => {
   const def = AVATAR_CATALOG.find((a) => a.id === avatarId) ?? AVATAR_CATALOG[0];
+  const [imgFailed, setImgFailed] = useState(false);
+
   const dims =
     size === 'sm'
       ? 'h-9 w-9'
@@ -66,9 +68,11 @@ export const OwnedAvatarBadge: React.FC<{
       ? 'h-7 w-7'
       : 'h-5 w-5';
 
+  const showImg = Boolean(def.imagePath) && !imgFailed;
+
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${def.bgClass} ${dims} ${
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br ${def.bgClass} ${dims} ${
         alive ? '' : 'grayscale opacity-50'
       }`}
       style={{
@@ -79,7 +83,17 @@ export const OwnedAvatarBadge: React.FC<{
       }}
       title={def.name}
     >
-      <SymbolIcon symbol={def.symbol} className={iconDims} />
+      {showImg ? (
+        <img
+          src={def.imagePath!}
+          alt={def.name}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <SymbolIcon symbol={def.symbol} className={iconDims} />
+      )}
       {!alive && (
         <span
           aria-hidden="true"

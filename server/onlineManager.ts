@@ -43,6 +43,7 @@ import type {
   VoteTallyItem,
   WinnerOutcome,
 } from '../src/shared/types.ts';
+import { pickBotActionDelayMs, pickPureBotNightTurnMs } from './botTiming.ts';
 import { moderateChatMessage } from './moderation.ts';
 import {
   findUserById,
@@ -162,9 +163,10 @@ interface OnlineRoom {
   // Final results per userId (kept until rematch starts)
   resultsByUserId: Record<string, OnlineGameResult>;
   lastMatchWinner: { winner: WinnerOutcome; winnerTitle: string; reason: string } | null;
-  // Server timer handle
+  // Server timer handles
   phaseTimer: NodeJS.Timeout | null;
   nightAdvanceTimer: NodeJS.Timeout | null;
+  botTimers: NodeJS.Timeout[];
 }
 
 interface ClientConnection {
@@ -358,6 +360,7 @@ function loadWaitingRooms(): void {
         lastMatchWinner: null,
         phaseTimer: null,
         nightAdvanceTimer: null,
+        botTimers: [],
       };
       roomsById.set(room.roomId, room);
       roomsByCode.set(room.code, room.roomId);
@@ -523,6 +526,17 @@ function emptyPendingNight(): PendingNightChoice {
   };
 }
 
+function clearBotTimers(room: OnlineRoom): void {
+  if (!Array.isArray(room.botTimers)) {
+    room.botTimers = [];
+    return;
+  }
+  for (const timer of room.botTimers) {
+    clearTimeout(timer);
+  }
+  room.botTimers = [];
+}
+
 function clearRoomTimers(room: OnlineRoom): void {
   if (room.phaseTimer) {
     clearTimeout(room.phaseTimer);
@@ -532,6 +546,7 @@ function clearRoomTimers(room: OnlineRoom): void {
     clearTimeout(room.nightAdvanceTimer);
     room.nightAdvanceTimer = null;
   }
+  clearBotTimers(room);
 }
 
 function schedulePhaseTimer(room: OnlineRoom, durationSeconds: number, fn: () => void): void {
@@ -1137,19 +1152,18 @@ function startOnlineNightPhase(room: OnlineRoom, isFirst = false): void {
   advanceOnlineNightTurn(room);
 }
 
-function performBotNightChoice(room: OnlineRoom, role: NightSequenceRole): void {
+function applySingleBotNightChoice(room: OnlineRoom, botId: string, role: NightSequenceRole): void {
   const living = getLivingSeats(room);
-  const botHolders = living.filter((s) => !s.isHuman && s.role === role);
-  if (botHolders.length === 0) return;
+  const bot = living.find((s) => s.id === botId && !s.isHuman && s.role === role);
+  if (!bot) return;
+  if (room.pendingNight.submittedSeatIds.has(bot.id)) return;
 
   if (role === 'PEMBUNUH') {
     const targets = living.filter((s) => s.role !== 'PEMBUNUH');
     if (targets.length === 0) return;
-    for (const bot of botHolders) {
-      const target = targets[crypto.randomInt(0, targets.length)];
-      room.pendingNight.killerVotes[bot.id] = target.id;
-      room.pendingNight.submittedSeatIds.add(bot.id);
-    }
+    const target = targets[crypto.randomInt(0, targets.length)];
+    room.pendingNight.killerVotes[bot.id] = target.id;
+    room.pendingNight.submittedSeatIds.add(bot.id);
     return;
   }
   if (role === 'DOKTOR') {
@@ -1158,26 +1172,46 @@ function performBotNightChoice(room: OnlineRoom, role: NightSequenceRole): void 
     const target = effective[crypto.randomInt(0, effective.length)];
     room.pendingNight.doctorTargetId = target.id;
     room.lastDoctorSaveId = target.id;
-    for (const bot of botHolders) room.pendingNight.submittedSeatIds.add(bot.id);
+    room.pendingNight.submittedSeatIds.add(bot.id);
     return;
   }
   if (role === 'DETEKTIF') {
-    const det = botHolders[0];
-    const targets = living.filter((s) => s.id !== det.id);
+    const targets = living.filter((s) => s.id !== bot.id);
     if (targets.length === 0) return;
     room.pendingNight.detectiveTargetId = targets[crypto.randomInt(0, targets.length)].id;
-    for (const bot of botHolders) room.pendingNight.submittedSeatIds.add(bot.id);
+    room.pendingNight.submittedSeatIds.add(bot.id);
     return;
   }
   if (role === 'PERAMAL') {
-    const seer = botHolders[0];
-    const targets = living.filter((s) => s.id !== seer.id);
+    const targets = living.filter((s) => s.id !== bot.id);
     const wants = targets.length > 0 && crypto.randomInt(0, 100) < 35;
     room.pendingNight.seerWantsPredict = wants;
     if (wants) {
       room.pendingNight.seerTargetId = targets[crypto.randomInt(0, targets.length)].id;
     }
-    for (const bot of botHolders) room.pendingNight.submittedSeatIds.add(bot.id);
+    room.pendingNight.submittedSeatIds.add(bot.id);
+  }
+}
+
+function scheduleBotNightChoices(
+  room: OnlineRoom,
+  role: NightSequenceRole,
+  maxPhaseSeconds: number,
+  expectedRound: number,
+): void {
+  const living = getLivingSeats(room);
+  const botHolders = living.filter((s) => !s.isHuman && s.role === role);
+  if (botHolders.length === 0) return;
+
+  for (const bot of botHolders) {
+    const { delayMs } = pickBotActionDelayMs(maxPhaseSeconds, { minMs: 1100 });
+    const timer = setTimeout(() => {
+      if (!roomsById.has(room.roomId)) return;
+      if (room.phase !== 'NIGHT_ACTION' || room.round !== expectedRound) return;
+      if (NIGHT_SEQUENCE[room.nightStepIndex] !== role) return;
+      applySingleBotNightChoice(room, bot.id, role);
+    }, delayMs);
+    room.botTimers.push(timer);
   }
 }
 
@@ -1192,6 +1226,7 @@ function advanceOnlineNightTurn(room: OnlineRoom): void {
     clearTimeout(room.phaseTimer);
     room.phaseTimer = null;
   }
+  clearBotTimers(room);
 
   // Move to next LIVING role, marking any dead roles as SKIPPED immediately!
   let nextIdx = room.nightStepIndex + 1;
@@ -1205,33 +1240,46 @@ function advanceOnlineNightTurn(room: OnlineRoom): void {
     room.nightStepIndex = nextIdx;
     room.nightTurnStatuses[role] = 'IN_PROGRESS';
 
-    // Let bots holding this role decide immediately
-    performBotNightChoice(room, role);
-
     const livingHumanHolders = getLivingSeats(room).filter(
       (s) => s.isHuman && s.role === role,
     );
+    const currentRound = room.round;
 
     if (livingHumanHolders.length === 0) {
-      // Pure bot turn — show IN_PROGRESS briefly, then mark COMPLETED and advance smoothly!
-      room.phaseEndsAtMs = Date.now() + 1800;
+      // Giliran bot tulen — tempoh berbeza secara semula jadi setiap pusingan
+      const pureBotDelayMs = pickPureBotNightTurnMs(false);
+      room.phaseEndsAtMs = Date.now() + pureBotDelayMs + 700;
       broadcastRoomState(room);
+      const botIds = getLivingSeats(room)
+        .filter((s) => !s.isHuman && s.role === role)
+        .map((s) => s.id);
       room.nightAdvanceTimer = setTimeout(() => {
-        if (!roomsById.has(room.roomId) || room.phase !== 'NIGHT_ACTION') return;
+        if (!roomsById.has(room.roomId) || room.phase !== 'NIGHT_ACTION' || room.round !== currentRound) return;
+        for (const bid of botIds) {
+          applySingleBotNightChoice(room, bid, role);
+        }
         room.nightTurnStatuses[role] = 'COMPLETED';
         addHostLog(room, NIGHT_META[role].completedNote, 'neutral');
         broadcastRoomState(room);
+        const pauseMs = 600 + crypto.randomInt(0, 800);
         room.nightAdvanceTimer = setTimeout(() => {
-          if (!roomsById.has(room.roomId) || room.phase !== 'NIGHT_ACTION') return;
+          if (!roomsById.has(room.roomId) || room.phase !== 'NIGHT_ACTION' || room.round !== currentRound) return;
           advanceOnlineNightTurn(room);
-        }, 700);
-      }, 1500);
+        }, pauseMs);
+      }, pureBotDelayMs);
       return;
     }
 
-    // Living human(s) hold this role — wait up to NIGHT_TURN_TIMEOUT_SECONDS
+    // Jika ada bot berkongsi peranan dengan manusia, jadualkan pilihan bot secara rawak
+    scheduleBotNightChoices(room, role, NIGHT_TURN_TIMEOUT_SECONDS, currentRound);
+
+    // Pastikan mana-mana bot yang belum sempat bertindak sebelum masa tamat akan menghantar pilihan
     schedulePhaseTimer(room, NIGHT_TURN_TIMEOUT_SECONDS, () => {
-      if (room.phase !== 'NIGHT_ACTION') return;
+      if (room.phase !== 'NIGHT_ACTION' || room.round !== currentRound) return;
+      const pendingBots = getLivingSeats(room).filter((s) => !s.isHuman && s.role === role);
+      for (const b of pendingBots) {
+        applySingleBotNightChoice(room, b.id, role);
+      }
       room.nightTurnStatuses[role] = 'COMPLETED';
       addHostLog(room, `${NIGHT_META[role].displayLabel} selesai (had masa giliran tamat).`, 'neutral');
       advanceOnlineNightTurn(room);
@@ -1624,28 +1672,56 @@ function startOnlineDiscussion(room: OnlineRoom): void {
   broadcastRoomState(room);
 }
 
+function castBotVoteNow(room: OnlineRoom, botId: string): void {
+  const living = getLivingSeats(room);
+  const bot = living.find((s) => s.id === botId && !s.isHuman);
+  if (!bot || room.votes[bot.id]) return;
+
+  const candidates = living.filter(
+    (s) => s.id !== bot.id && (bot.role !== 'PEMBUNUH' || s.role !== 'PEMBUNUH'),
+  );
+  if (candidates.length === 0 || crypto.randomInt(0, 100) < 12) {
+    room.votes[bot.id] = SKIP_VOTE_ID;
+  } else {
+    room.votes[bot.id] = candidates[crypto.randomInt(0, candidates.length)].id;
+  }
+}
+
 function startOnlineVoting(room: OnlineRoom): void {
   if (room.phase === 'FINISHED') return;
+  clearBotTimers(room);
   room.phase = 'VOTING';
   room.votes = {};
   room.voteTally = [];
   room.voteOutcomeText = null;
+  const expectedRound = room.round;
   addHostLog(room, `Fasa Undian (${VOTING_DURATION_SECONDS} saat) bermula! Pemain hidup yang gagal mengundi akan tersingkir.`, 'danger');
 
-  // Schedule bots to cast their votes slightly after voting opens
+  // Jadualkan setiap bot mengundi secara bebas pada masa rawak yang menyerupai manusia
   const livingBots = getLivingSeats(room).filter((s) => !s.isHuman);
   for (const bot of livingBots) {
-    const candidates = getLivingSeats(room).filter((s) => s.id !== bot.id && (bot.role !== 'PEMBUNUH' || s.role !== 'PEMBUNUH'));
-    if (candidates.length === 0) {
-      room.votes[bot.id] = SKIP_VOTE_ID;
-    } else if (crypto.randomInt(0, 100) < 12) {
-      room.votes[bot.id] = SKIP_VOTE_ID;
-    } else {
-      room.votes[bot.id] = candidates[crypto.randomInt(0, candidates.length)].id;
-    }
+    const { delayMs } = pickBotActionDelayMs(VOTING_DURATION_SECONDS, { minMs: 1800 });
+    const timer = setTimeout(() => {
+      if (!roomsById.has(room.roomId)) return;
+      if (room.phase !== 'VOTING' || room.round !== expectedRound) return;
+      castBotVoteNow(room, bot.id);
+      const livingAll = getLivingSeats(room);
+      const everyoneVoted = livingAll.every((s) => Boolean(room.votes[s.id]));
+      if (everyoneVoted) {
+        resolveOnlineVoting(room, false);
+      } else {
+        broadcastRoomState(room);
+      }
+    }, delayMs);
+    room.botTimers.push(timer);
   }
 
-  schedulePhaseTimer(room, VOTING_DURATION_SECONDS, () => resolveOnlineVoting(room, true));
+  schedulePhaseTimer(room, VOTING_DURATION_SECONDS, () => {
+    for (const bot of getLivingSeats(room).filter((s) => !s.isHuman)) {
+      castBotVoteNow(room, bot.id);
+    }
+    resolveOnlineVoting(room, true);
+  });
   broadcastRoomState(room);
 }
 
@@ -1843,6 +1919,7 @@ function createRoom(userId: string, input: OnlineRoomCreateInput): { ok: true; r
     lastMatchWinner: null,
     phaseTimer: null,
     nightAdvanceTimer: null,
+    botTimers: [],
   };
 
   addChatMessage(

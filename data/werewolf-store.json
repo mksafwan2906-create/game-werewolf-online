@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "users": [
     {
       "id": "e1bfa022-0408-4d56-b960-fff321ee9042",
@@ -8,14 +8,27 @@
       "usernameLower": "mks2906",
       "passwordHash": "scrypt$103228b851a8bde95b2ca5fc1362f909$00e1c6126222daceb9cf90dd6ad78374f76188f13453d9135f7143e1de8c55ba17c98d14ac5222483f91cc62864ffe105be057b0796e150e9cfa7091f708a336",
       "createdAt": "2026-12-30T13:36:35.822Z",
+      "plan": "FREE",
+      "planSelected": true,
+      "starPlanSource": null,
+      "starPlanActivatedAt": null,
+      "starPlanGrantClaimed": false,
       "totalGames": 4,
       "wins": 3,
       "losses": 1,
       "stars": 16,
+      "totalStarsEarned": 16,
       "diamonds": 0,
       "earnedDiamonds": 0,
+      "totalDiamondsEarned": 0,
       "paidDiamonds": 0,
       "adsTickets": 0,
+      "totalPlaytimeSeconds": 0,
+      "activeDays": [
+        "2026-12-30"
+      ],
+      "playtimeByDay": {},
+      "lastHeartbeatAtMs": null,
       "inventory": {
         "directionArrow": 2,
         "wordClue": 2
@@ -52,6 +65,26 @@
           "probability": 16.5
         }
       },
+      "roleHistory": {
+        "totalEligibleGames": 0,
+        "counts": {
+          "PEMBUNUH": 0,
+          "DOKTOR": 0,
+          "DETEKTIF": 0,
+          "PERAMAL": 0,
+          "VILLAGER": 0,
+          "JOKER": 0
+        }
+      },
+      "moderation": {
+        "warnings": 0,
+        "banned": false,
+        "banReason": null,
+        "bannedAt": null,
+        "appeals": [],
+        "lastViolationMessage": null,
+        "violationLog": []
+      },
       "ownedAvatars": [
         "classic_0",
         "classic_1",
@@ -68,11 +101,30 @@
         "rareBoxFreeClaimed": false,
         "goodBoxFreeClaimed": false
       },
+      "dailyTasks": {
+        "dayKey": "2026-12-31",
+        "counters": {
+          "LOGIN": 1,
+          "GAMES_PLAYED": 0,
+          "GAMES_WON": 0,
+          "FACT_COMPLETED": 0,
+          "WHEEL_SPUN": 0,
+          "BOX_OPENED": 0
+        },
+        "claimedIds": [],
+        "diamondBonusClaimed": false
+      },
+      "rareBoxLastFreeAt": null,
+      "rareBoxBonusClaims": 0,
+      "goodBoxLastFreeAt": null,
       "goodBoxFactProgress": 0,
       "goodBoxFactUsedIds": [],
+      "boxHistory": [],
       "recentFactIds": [],
       "factRewardSessions": [],
       "lastWheelSpinAt": null,
+      "bonusWheelSpins": 0,
+      "wheelHistory": [],
       "processedGameIds": [],
       "idempotencyKeys": [],
       "transactions": [

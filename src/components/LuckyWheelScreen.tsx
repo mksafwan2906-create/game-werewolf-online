@@ -1,10 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Clock, Gem, RotateCw, Star, Ticket, Trophy } from 'lucide-react';
-import { LUCKY_WHEEL_PROBABILITIES, LUCKY_WHEEL_SLICES } from '../shared/economy.ts';
-import type { PublicUserProfile, WheelSpinResult } from '../shared/types.ts';
+import {
+  ArrowLeft,
+  BookOpen,
+  Clock,
+  Gem,
+  History,
+  RotateCw,
+  Sparkles,
+  Star,
+  Ticket,
+  Trophy,
+} from 'lucide-react';
+import {
+  LUCKY_WHEEL_PROBABILITIES,
+  LUCKY_WHEEL_SLICES,
+  LUCKY_WHEEL_TICKET_COST,
+} from '../shared/economy.ts';
+import type {
+  FactRewardClaimResult,
+  FactRewardSessionView,
+  PublicUserProfile,
+  WheelSpinResult,
+} from '../shared/types.ts';
 import { api } from '../utils/api.ts';
 import { soundEngine } from '../utils/audio.ts';
 import { CurrencyBar, formatCountdown } from './CurrencyBar.tsx';
+import { FactRewardModal } from './FactRewardModal.tsx';
 import { BG_NIGHT_PATH } from './RoleArt.tsx';
 
 interface LuckyWheelScreenProps {
@@ -13,8 +34,8 @@ interface LuckyWheelScreenProps {
   onUserUpdated: (user: PublicUserProfile) => void;
 }
 
-const SLICE_COUNT = LUCKY_WHEEL_SLICES.length; // 10
-const SLICE_DEG = 360 / SLICE_COUNT; // 36
+const SLICE_COUNT = LUCKY_WHEEL_SLICES.length;
+const SLICE_DEG = 360 / SLICE_COUNT;
 
 function describeArcSlice(cx: number, cy: number, r: number, startAngle: number, endAngle: number): string {
   const rad1 = ((startAngle - 90) * Math.PI) / 180;
@@ -35,6 +56,9 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
   const [spinning, setSpinning] = useState(false);
   const [reward, setReward] = useState<WheelSpinResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [startingFact, setStartingFact] = useState(false);
+  const [factSession, setFactSession] = useState<FactRewardSessionView | null>(null);
 
   const timersRef = useRef<number[]>([]);
   const pendingUserRef = useRef<PublicUserProfile | null>(null);
@@ -62,20 +86,21 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  const canSpinNow =
+  const canFreeSpinNow =
     !user.luckyWheel.nextSpinAt || nowLocal + serverOffsetMs >= user.luckyWheel.nextSpinAt;
   const countdown = formatCountdown(user.luckyWheel.nextSpinAt, serverOffsetMs, nowLocal);
+  const bonusSpins = user.luckyWheel.bonusSpins ?? 0;
 
-  const handleSpin = async () => {
-    if (spinning || !canSpinNow) return;
+  const handleSpin = async (method: 'FREE' | 'BONUS' | 'ADS_TICKET') => {
+    if (spinning) return;
     soundEngine.playSfx('click');
     setError(null);
+    setNotice(null);
     setReward(null);
     setSpinning(true);
 
     try {
-      const result = await api.spinLuckyWheel();
-      // Land slice center precisely beneath the top pointer (0 deg)
+      const result = await api.spinLuckyWheel(method);
       const sliceCenter = result.sliceIndex * SLICE_DEG + SLICE_DEG / 2;
       const targetMod = (360 - sliceCenter) % 360;
       const currentMod = ((rotation % 360) + 360) % 360;
@@ -85,11 +110,9 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
 
       pendingUserRef.current = result.user;
 
-      // Clear any leftover timers before scheduling new deceleration ticks
       for (const tid of timersRef.current) window.clearTimeout(tid);
       timersRef.current = [];
 
-      // Play subtle spin clicks during deceleration
       [0, 320, 680, 1100, 1650, 2350, 3200].forEach((ms) => {
         const tid = window.setTimeout(() => soundEngine.playSfx('wheelTick'), ms);
         timersRef.current.push(tid);
@@ -107,6 +130,28 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
       setSpinning(false);
       setError(err instanceof Error ? err.message : 'Gagal memutar roda.');
     }
+  };
+
+  const handleStartFact = async () => {
+    if (spinning || startingFact) return;
+    soundEngine.playSfx('click');
+    setError(null);
+    setNotice(null);
+    setStartingFact(true);
+    try {
+      const session = await api.startFactReward('LUCKY_WHEEL');
+      setFactSession(session);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memulakan sesi Fact Reward.');
+    } finally {
+      setStartingFact(false);
+    }
+  };
+
+  const handleFactClaimed = (result: FactRewardClaimResult) => {
+    setFactSession(null);
+    onUserUpdated(result.user);
+    setNotice(result.message);
   };
 
   return (
@@ -130,17 +175,18 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
                 onBack();
               }}
               aria-label="Kembali"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-white hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-white hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
             <div>
               <h1 className="flex items-center gap-2 font-display text-2xl font-bold tracking-wider text-white">
                 <RotateCw className="h-5 w-5 text-[var(--accent-primary)]" />
-                LUCKY WHEEL
+                RODA BERTUAH
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                Satu pusingan percuma setiap 24 jam mengikut masa pelayan.
+                1 pusingan percuma setiap 24 jam (masa pelayan), serta pusingan tambahan melalui
+                Bonus, Fact Reward 30 saat atau Tiket Iklan.
               </p>
             </div>
           </div>
@@ -148,17 +194,15 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
           <CurrencyBar user={user} />
         </header>
 
-        <div className="grid items-center gap-8 lg:grid-cols-12">
-          {/* Wheel canvas */}
+        <div className="grid items-start gap-8 lg:grid-cols-12">
+          {/* Kanvas Roda */}
           <div className="flex flex-col items-center lg:col-span-7">
             <div className="relative flex items-center justify-center">
-              {/* Top Pointer */}
               <div
                 aria-hidden="true"
                 className="absolute -top-3 z-20 h-0 w-0 border-l-[14px] border-r-[14px] border-t-[26px] border-l-transparent border-r-transparent border-t-[var(--accent-primary)] drop-shadow-[0_4px_10px_rgba(200,162,74,0.65)]"
               />
 
-              {/* Outer glowing rim */}
               <div className="rounded-full border-4 border-[var(--accent-primary)]/75 bg-black/60 p-3 shadow-[0_0_55px_rgba(200,162,74,0.22)]">
                 <svg
                   viewBox="0 0 320 320"
@@ -207,51 +251,90 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={spinning || !canSpinNow}
-              onClick={handleSpin}
-              className="mt-7 flex min-w-[240px] items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-8 py-4 text-sm font-bold tracking-[0.16em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <RotateCw className={`h-4 w-4 ${spinning ? 'animate-spin' : ''}`} />
-              {spinning ? 'MEMUTAR...' : canSpinNow ? 'PUSING SEKARANG' : `DIKUNCI · ${countdown}`}
-            </button>
+            {/* Butang Pusingan */}
+            <div className="mt-7 w-full max-w-md space-y-2.5">
+              {bonusSpins > 0 && (
+                <button
+                  type="button"
+                  disabled={spinning}
+                  onClick={() => handleSpin('BONUS')}
+                  className="flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#facc15]/75 bg-[#eab308]/20 px-6 py-3 text-xs font-bold tracking-[0.14em] text-[#fef08a] transition hover:bg-[#eab308]/35 disabled:opacity-45"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {spinning ? 'MEMUTAR...' : `PUSING GUNA BONUS (${bonusSpins} TERSISA)`}
+                </button>
+              )}
 
+              <button
+                type="button"
+                disabled={spinning || !canFreeSpinNow}
+                onClick={() => handleSpin('FREE')}
+                className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-8 py-3.5 text-sm font-bold tracking-[0.16em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <RotateCw className={`h-4 w-4 ${spinning ? 'animate-spin' : ''}`} />
+                {spinning ? 'MEMUTAR...' : canFreeSpinNow ? 'PUSING PERCUMA' : `RESET · ${countdown}`}
+              </button>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={spinning || startingFact}
+                  onClick={handleStartFact}
+                  className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-purple-400/50 bg-black/40 px-3 py-2.5 text-xs font-semibold text-white hover:border-purple-300 hover:bg-purple-950/40 disabled:opacity-45"
+                >
+                  <BookOpen className="h-3.5 w-3.5 text-purple-300" />
+                  {startingFact ? 'MEMULAKAN...' : 'BACA FAKTA (+1 SPIN)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={spinning || user.adsTickets < LUCKY_WHEEL_TICKET_COST}
+                  onClick={() => handleSpin('ADS_TICKET')}
+                  className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-purple-600 px-3 py-2.5 text-xs font-bold text-white hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Ticket className="h-3.5 w-3.5" />
+                  GUNA 1 TIKET
+                </button>
+              </div>
+            </div>
+
+            {notice && (
+              <p role="status" className="mt-3 text-center text-xs text-emerald-300">
+                {notice}
+              </p>
+            )}
             {error && (
-              <p role="alert" className="mt-3 text-xs text-red-300">
+              <p role="alert" className="mt-3 text-center text-xs text-red-300">
                 {error}
               </p>
             )}
           </div>
 
-          {/* Info & Reward reveal panel */}
+          {/* Panel Maklumat & Rekod */}
           <div className="space-y-5 lg:col-span-5">
             {reward && (
-              <div className="rounded-2xl border border-[var(--accent-primary)] bg-gradient-to-b from-[var(--accent-primary)]/20 to-[var(--bg-surface)] p-6 text-center animate-rise-fade">
+              <div className="animate-rise-fade rounded-2xl border border-[var(--accent-primary)] bg-gradient-to-b from-[var(--accent-primary)]/20 to-[var(--bg-surface)] p-6 text-center">
                 <Trophy className="mx-auto h-10 w-10 text-[var(--accent-primary)]" />
                 <p className="mt-2 text-xs font-semibold tracking-[0.18em] text-[var(--accent-primary)]">
                   GANJARAN DIPEROLEH
                 </p>
                 <h2 className="mt-1 font-display text-3xl font-bold text-white">{reward.label}</h2>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Baki akaun anda telah dikemas kini secara kekal.
+                  Ganjaran telah dimasukkan terus ke baki akaun anda.
                 </p>
               </div>
             )}
 
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
-              <h2 className="font-display text-base font-bold text-white">
-                Jadual Kebarangkalian
-              </h2>
+              <h2 className="font-display text-base font-bold text-white">Jadual Kebarangkalian</h2>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Jumlah peluang tepat 100%, ditentukan secara rawak oleh pelayan.
+                Jumlah peluang tepat 100%, dikira secara rawak di pelayan.
               </p>
 
               <div className="mt-4 space-y-3 divide-y divide-white/8">
                 {LUCKY_WHEEL_PROBABILITIES.map((item) => (
                   <div
                     key={item.currency}
-                    className="flex items-center justify-between pt-3 first:pt-0 text-sm"
+                    className="flex items-center justify-between pt-3 text-sm first:pt-0"
                   >
                     <span className="flex items-center gap-2.5 text-white">
                       {item.currency === 'STAR' && (
@@ -275,19 +358,59 @@ export const LuckyWheelScreen: React.FC<LuckyWheelScreenProps> = ({
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                   <Clock className="h-4 w-4 text-[var(--accent-primary)]" />
-                  Tuntutan Seterusnya
+                  Pusingan Percuma Seterusnya
                 </span>
                 <span className="font-display text-base font-bold tabular-nums text-white">
-                  {canSpinNow ? 'TERSEDIA' : countdown}
+                  {canFreeSpinNow ? 'TERSEDIA' : countdown}
                 </span>
               </div>
               <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
-                Reset tepat 24 jam selepas pusingan sebelumnya mengikut masa pelayan.
+                Kiraan masa berjalan di pelayan walaupun anda log keluar atau menutup aplikasi.
               </p>
             </div>
+
+            {user.luckyWheel.history && user.luckyWheel.history.length > 0 && (
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+                <h2 className="font-display flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[var(--accent-primary)]">
+                  <History className="h-4 w-4" />
+                  Rekod Pusingan Terkini
+                </h2>
+                <ul className="mt-3 divide-y divide-white/8 text-xs">
+                  {user.luckyWheel.history.slice(0, 5).map((h) => (
+                    <li key={h.id} className="flex items-center justify-between gap-2 py-2">
+                      <span className="font-semibold text-white">
+                        {h.label}{' '}
+                        <span className="font-normal text-[var(--text-muted)]">
+                          ({h.method === 'FREE' ? 'Percuma' : h.method === 'BONUS' ? 'Bonus' : 'Tiket'})
+                        </span>
+                      </span>
+                      <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                        {new Date(h.createdAt).toLocaleString('ms-MY', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       </div>
+
+      {factSession && (
+        <FactRewardModal
+          session={factSession}
+          onClaimed={handleFactClaimed}
+          onCancelled={(msg) => {
+            setFactSession(null);
+            setError(msg);
+          }}
+        />
+      )}
     </div>
   );
 };

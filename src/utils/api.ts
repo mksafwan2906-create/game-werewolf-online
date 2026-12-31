@@ -125,6 +125,66 @@ export const api = {
     return data.user;
   },
 
+  async sendHeartbeat() {
+    return requestJson<{
+      totalPlaytimeSeconds: number;
+      activeDaysCount: number;
+      activeDays: string[];
+      playtimeByDay: Record<string, number>;
+    }>('/api/profile/heartbeat', { method: 'POST' });
+  },
+
+  async getPlanStatus() {
+    return requestJson<{
+      prototypeConfigured: boolean;
+      priceLabel: string;
+      benefits: {
+        stars: number;
+        diamonds: number;
+        adsTickets: number;
+        luckyWheelSpins: number;
+        directionArrow: number;
+        wordClue: number;
+        roleCardsEach: number;
+        rareBoxClaims: number;
+        rareBoxResetHours: number;
+        goodBoxResetHours: number;
+      };
+    }>('/api/plan/status');
+  },
+
+  async selectFreePlan() {
+    const data = await requestJson<{ user: PublicUserProfile }>('/api/plan/select-free', {
+      method: 'POST',
+    });
+    return data.user;
+  },
+
+  async activateStarPlanPrototype(code: string) {
+    return requestJson<{ message: string; alreadyActive: boolean; user: PublicUserProfile }>(
+      '/api/plan/activate-prototype',
+      {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      },
+    );
+  },
+
+  async claimTask(taskId: string) {
+    return requestJson<{ message: string; user: PublicUserProfile }>('/api/tasks/claim', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': makeIdempotencyKey('task') },
+      body: JSON.stringify({ taskId }),
+    });
+  },
+
+  async claimDiamondBonus() {
+    return requestJson<{ message: string; user: PublicUserProfile }>('/api/tasks/diamond-bonus', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': makeIdempotencyKey('tbonus') },
+    });
+  },
+
   async markTutorialSeen(kind: 'intro' | 'guidebook') {
     const data = await requestJson<{ user: PublicUserProfile }>('/api/profile/tutorial', {
       method: 'POST',
@@ -184,14 +244,18 @@ export const api = {
     });
   },
 
-  async spinLuckyWheel() {
+  async spinLuckyWheel(method: 'FREE' | 'BONUS' | 'ADS_TICKET' = 'FREE') {
     return requestJson<WheelSpinResult>('/api/wheel/spin', {
       method: 'POST',
       headers: { 'X-Idempotency-Key': makeIdempotencyKey('wheel') },
+      body: JSON.stringify({ method }),
     });
   },
 
-  async openBox(boxId: BoxId, method: 'FREE' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD') {
+  async openBox(
+    boxId: BoxId,
+    method: 'FREE' | 'BONUS' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD',
+  ) {
     return requestJson<BoxOpenResult>('/api/boxes/open', {
       method: 'POST',
       headers: { 'X-Idempotency-Key': makeIdempotencyKey('box') },

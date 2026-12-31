@@ -49,24 +49,28 @@ const INTRO_TUTORIAL_SLIDES: TutorialSlide[] = [
     ],
   },
   {
-    title: 'Offline Mode',
+    title: 'Mod Luar Talian',
     subtitle: 'Langkah 5 daripada 8',
-    body: 'Mod yang tersedia sekarang untuk bermain menentang BOT pintar dengan tiga tahap kesukaran: EASY, NORMAL dan HARD. Semua keputusan BOT diprogramkan secara adil berdasarkan maklumat awam.',
+    body: 'Mod yang tersedia sekarang untuk bermain menentang BOT pintar dengan tiga tahap kesukaran: MUDAH, BIASA dan SUKAR. Semua keputusan BOT diprogramkan secara adil berdasarkan maklumat awam.',
   },
   {
-    title: 'Online Mode',
+    title: 'Mod Dalam Talian',
     subtitle: 'Langkah 6 daripada 8',
-    body: 'Mod berbilang pemain dalam talian bersama rakan lain akan dibangunkan pada fasa seterusnya.',
-    bullets: ['Status semasa: COMING SOON (terkunci buat masa ini).'],
+    body: 'Mod berbilang pemain secara langsung bersama rakan dan pemain sebenar kini aktif sepenuhnya!',
+    bullets: [
+      'Sokong bilik 6 hingga 12 pemain termasuk gabungan Manusia + Bot dengan masa tindakan semula jadi.',
+      'Pilih Mod Biasa (1 Pembunuh) atau Mod Crazy (2 Pembunuh) dengan sembang hidup dan mati terasing.',
+      'Tempoh perbincangan 90 saat, tempoh undian 30 saat serta pilihan Langkau Undian (Skip Vote).',
+    ],
   },
   {
     title: 'Cara Memulakan Permainan',
     subtitle: 'Langkah 7 daripada 8',
     body: 'Langkah mudah untuk memulakan pusingan pertama anda:',
     bullets: [
-      'Pilih OFFLINE MODE, kemudian pilih BASIC ROLES.',
-      'Tetapkan jumlah pemain (6 hingga 10 orang termasuk anda) dan tahap kesukaran BOT.',
-      'Tekan CREATE GAME — Host akan mengagihkan peranan secara rawak.',
+      'Pilih MOD LUAR TALIAN atau MOD DALAM TALIAN.',
+      'Tetapkan jumlah pemain dan tahap kesukaran BOT (atau cipta / sertai bilik melalui kod).',
+      'Tekan CIPTA PERMAINAN — Host akan mengagihkan peranan secara rawak mengikut pemberat peranan akaun anda.',
     ],
   },
   {
@@ -74,10 +78,11 @@ const INTRO_TUTORIAL_SLIDES: TutorialSlide[] = [
     subtitle: 'Langkah 8 daripada 8',
     body: 'Kenali setiap menu supaya anda mudah menavigasi permainan:',
     bullets: [
-      'PLAY — Memulakan permainan baharu.',
-      'ACHIEVEMENTS — Melihat 3 pencapaian rasmi dan kemajuan anda.',
-      'PROFILE — Menyemak rekod kemenangan, kekalahan dan bintang penghargaan.',
-      'OPTIONS & SETTINGS — Menukar tema, mengawal muzik/bunyi, membuka semula tutorial atau Log Out.',
+      'MAIN — Memulakan permainan baharu Luar Talian atau Dalam Talian.',
+      'KEDAI, RODA BERTUAH & KOTAK — Kumpul Star, Diamond, Tiket Iklan, Kad Peranan dan Avatar eksklusif.',
+      'TUGASAN — Lengkapkan 5 Tugasan Star dan 3 Tugasan Diamond harian untuk ganjaran tambahan.',
+      'PROFIL — Menyemak statistik penuh, carta aktiviti harian, pelan akaun dan inventori anda.',
+      'PILIHAN & TETAPAN — Menukar tema latar, mengawal muzik/bunyi, membuka panduan atau Log Keluar.',
     ],
   },
 ];
@@ -269,7 +274,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish,
             onClick={handleSkip}
             className="whitespace-nowrap text-xs font-semibold tracking-wider text-[var(--text-secondary)] transition-colors hover:text-white"
           >
-            {variant === 'intro' ? 'SKIP TUTORIAL' : 'SKIP GUIDEBOOK'}
+            {variant === 'intro' ? 'LANGKAU TUTORIAL' : 'LANGKAU PANDUAN'}
           </button>
 
           <div className="flex items-center gap-2.5">
@@ -280,7 +285,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish,
               className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] px-4 py-2 text-xs font-semibold tracking-wider text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
-              {variant === 'intro' ? 'BACK' : 'PREVIOUS PAGE'}
+              {variant === 'intro' ? 'SEBELUM' : 'HALAMAN SEBELUM'}
             </button>
             <button
               type="button"
@@ -290,8 +295,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish,
               {isLast
                 ? 'SELESAI'
                 : variant === 'intro'
-                ? 'NEXT'
-                : 'NEXT PAGE'}
+                ? 'SETERUSNYA'
+                : 'HALAMAN SETERUSNYA'}
               {!isLast && <ChevronRight className="h-3.5 w-3.5" />}
             </button>
           </div>

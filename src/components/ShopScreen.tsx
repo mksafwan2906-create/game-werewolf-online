@@ -5,10 +5,12 @@ import {
   Check,
   Clock,
   Compass,
+  Crown,
   Gem,
   Info,
   LetterText,
   Lock,
+  Package,
   ShoppingBag,
   Star,
   Ticket,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   AVATAR_CATALOG,
+  AVATAR_RARITY_LABELS,
   DAILY_AD_DURATION_SECONDS,
   DAILY_AD_STAR_AMOUNT,
   DAILY_FREE_STAR_AMOUNT,
@@ -44,13 +47,17 @@ interface ShopScreenProps {
   initialTab?: ShopTab;
   onBack: () => void;
   onUserUpdated: (user: PublicUserProfile) => void;
+  onOpenStarPlan: () => void;
+  onOpenBoxes: () => void;
 }
 
 export const ShopScreen: React.FC<ShopScreenProps> = ({
   user,
-  initialTab = 'STAR',
+  initialTab = 'AVATARS',
   onBack,
   onUserUpdated,
+  onOpenStarPlan,
+  onOpenBoxes,
 }) => {
   const [tab, setTab] = useState<ShopTab>(initialTab);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -81,9 +88,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     if (pkg.priceType === 'MYR') {
       setExternalModal({
         title: `Pembelian ${pkg.title} (${pkg.priceLabel})`,
-        body: 'Pakej ini menggunakan pembayaran wang sebenar yang memerlukan sambungan gerbang pembayaran rasmi (contoh: Stripe, Billplz atau ToyyibPay) pada pelayan.',
+        body: 'Pakej ini menggunakan pembayaran wang sebenar yang memerlukan sambungan gerbang pembayaran rasmi pada pelayan.',
         detail:
-          'Untuk keselamatan dan mengelakkan transaksi palsu, tiada caj dikenakan dan tiada mata wang ditambah buat masa ini.',
+          'Dalam versi prototaip ini, tiada caj dikenakan dan tiada mata wang ditambah secara automatik.',
       });
       return;
     }
@@ -152,11 +159,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     setFactSession(null);
     onUserUpdated(result.user);
     flash('ok', result.message);
-  };
-
-  const handleFactCancelled = (msg: string) => {
-    setFactSession(null);
-    flash('err', msg);
   };
 
   const handleBuyAvatar = async (avatarId: string) => {
@@ -242,7 +244,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   type="button"
                   disabled={busy || (isDiamondBuy && !canAfford)}
                   onClick={() => handleBuyPackage(pkg)}
-                  className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold tracking-[0.12em] transition-colors ${
+                  className={`flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold tracking-[0.12em] transition-colors ${
                     isDiamondBuy
                       ? canAfford
                         ? 'bg-[var(--accent-primary)] text-[#0a0a0f] hover:bg-[var(--accent-primary-hover)]'
@@ -268,12 +270,12 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   };
 
   const tabs: Array<{ id: ShopTab; label: string }> = [
+    { id: 'AVATARS', label: 'Kedai Avatar' },
     { id: 'STAR', label: 'Beli Star' },
     { id: 'DIAMOND', label: 'Beli Diamond' },
-    { id: 'ADS_TICKET', label: 'Ads Ticket' },
-    { id: 'POWERUPS', label: 'Power-Ups' },
-    { id: 'DAILY', label: 'Daily Star' },
-    { id: 'AVATARS', label: 'Avatar Shop' },
+    { id: 'ADS_TICKET', label: 'Tiket Iklan' },
+    { id: 'POWERUPS', label: 'Kuasa Khas' },
+    { id: 'DAILY', label: 'Star Harian' },
   ];
 
   const dailyCountdown = formatCountdown(user.dailyClaims.nextDailyResetAt, serverOffsetMs, nowLocal);
@@ -299,17 +301,17 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 onBack();
               }}
               aria-label="Kembali"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-white hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-white hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
             <div>
               <h1 className="flex items-center gap-2 font-display text-2xl font-bold tracking-wider text-white">
                 <ShoppingBag className="h-5 w-5 text-[var(--accent-primary)]" />
-                SHOP
+                KEDAI &amp; AVATAR
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                Beli mata wang, Power-ups, avatar dan tuntut ganjaran Star harian.
+                Beli avatar eksklusif dengan Diamond (maks 100 DM), kuasa khas dan tuntut Star harian.
               </p>
             </div>
           </div>
@@ -317,7 +319,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           <CurrencyBar user={user} />
         </header>
 
-        {/* Sub-tab navigation */}
         <nav
           aria-label="Kategori kedai"
           className="mb-6 flex flex-wrap gap-1.5 rounded-xl bg-black/40 p-1.5"
@@ -331,7 +332,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 setTab(t.id);
                 setNotice(null);
               }}
-              className={`whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-xs font-semibold tracking-wider transition-colors ${
+              className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-4 py-2 text-xs font-semibold tracking-wider transition-colors ${
                 tab === t.id
                   ? 'bg-[var(--accent-primary)] text-[#0a0a0f]'
                   : 'text-[var(--text-secondary)] hover:bg-white/5 hover:text-white'
@@ -363,21 +364,19 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           </div>
         )}
 
-        {/* STAR / DIAMOND / ADS TICKET */}
         {(tab === 'STAR' || tab === 'DIAMOND' || tab === 'ADS_TICKET') && (
           <div className="space-y-5">
             {renderPackageGrid(tab)}
             <p className="flex items-start gap-2 text-xs leading-relaxed text-[var(--text-muted)]">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
               <span>
-                Kotak rawak tidak boleh dibeli menggunakan wang sebenar atau Diamond yang dibeli
-                dengan wang sebenar. Semua baki disimpan dan disahkan oleh pelayan.
+                Semua baki mata wang disimpan dan disahkan oleh pelayan. Pakej RM10/wang sebenar
+                hanyalah paparan pratonton tanpa caj.
               </span>
             </p>
           </div>
         )}
 
-        {/* POWER-UPS */}
         {tab === 'POWERUPS' && (
           <div className="grid gap-5 md:grid-cols-2">
             {(['directionArrow', 'wordClue'] as PowerUpId[]).map((id) => {
@@ -409,10 +408,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
                       {def.shortDesc}
                     </p>
-                    <p className="mt-3 text-xs text-[var(--text-muted)]">
-                      Boleh digunakan semasa giliran malam aktif anda untuk semua role yang mempunyai
-                      sasaran.
-                    </p>
                   </div>
 
                   <div className="mt-6 flex items-center justify-between gap-4 border-t border-white/10 pt-4">
@@ -427,7 +422,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       type="button"
                       disabled={busy || !canAfford}
                       onClick={() => handleBuyPowerUp(id)}
-                      className="rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                      className="min-h-[42px] cursor-pointer rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       {busy ? 'MEMBELI...' : canAfford ? 'BELI ×1' : 'STAR TIDAK CUKUP'}
                     </button>
@@ -438,7 +433,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           </div>
         )}
 
-        {/* DAILY STAR CLAIM */}
         {tab === 'DAILY' && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/35 px-5 py-3.5 text-xs">
@@ -452,7 +446,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
             </div>
 
             <div className="grid gap-5 md:grid-cols-2">
-              {/* Reward 1: Free 30 Star */}
               <div className="flex flex-col justify-between rounded-2xl border border-amber-500/40 bg-gradient-to-b from-amber-950/30 to-[var(--bg-surface)] p-6">
                 <div>
                   <div className="flex items-center justify-between">
@@ -480,7 +473,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   type="button"
                   disabled={user.dailyClaims.starFreeClaimed || busyId === 'daily_FREE'}
                   onClick={() => handleClaimDaily('FREE')}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-xs font-bold tracking-[0.14em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="mt-6 flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-xs font-bold tracking-[0.14em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {user.dailyClaims.starFreeClaimed ? (
                     <>
@@ -495,7 +488,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 </button>
               </div>
 
-              {/* Reward 2: +30 Star via 30s Fact Reward or 1 Ads Ticket */}
               <div className="flex flex-col justify-between rounded-2xl border border-purple-500/40 bg-gradient-to-b from-purple-950/30 to-[var(--bg-surface)] p-6">
                 <div>
                   <div className="flex items-center justify-between">
@@ -522,7 +514,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)]">
                         Baca satu fakta menarik selama {DAILY_AD_DURATION_SECONDS} saat atau guna 1
-                        Ads Ticket.
+                        Tiket Iklan.
                       </p>
                     </div>
                   </div>
@@ -533,7 +525,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     type="button"
                     disabled={user.dailyClaims.starAdClaimed || busyId === 'daily_FACT_REWARD'}
                     onClick={() => handleClaimDaily('FACT_REWARD')}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-purple-400/50 bg-black/40 px-4 py-3 text-xs font-semibold text-white transition-colors hover:border-purple-300 hover:bg-purple-950/40 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-purple-400/50 bg-black/40 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-purple-300 hover:bg-purple-950/40 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-purple-300" />
                     {user.dailyClaims.starAdClaimed
@@ -550,7 +542,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       busyId === 'daily_AD_TICKET'
                     }
                     onClick={() => handleClaimDaily('AD_TICKET')}
-                    className="flex items-center justify-center gap-1.5 rounded-xl bg-purple-600 px-4 py-3 text-xs font-bold text-white transition-colors hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-purple-600 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Ticket className="h-3.5 w-3.5" />
                     {user.dailyClaims.starAdClaimed ? 'SELESAI' : 'GUNA 1 TIKET'}
@@ -561,104 +553,151 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           </div>
         )}
 
-        {/* AVATAR SHOP */}
+        {/* KEDAI AVATAR DENGAN RARITY */}
         {tab === 'AVATARS' && (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {AVATAR_CATALOG.map((av) => {
-              const owned = user.ownedAvatars.includes(av.id);
-              const equipped = user.selectedAvatarId === av.id;
-              const canAfford = user.stars >= av.starPrice;
+          <div className="space-y-4">
+            <div className="rounded-xl border border-white/10 bg-black/35 px-4 py-3 text-xs text-[var(--text-secondary)]">
+              <strong className="text-white">Biasa:</strong> Percuma ·{' '}
+              <strong className="text-[#7dd3fc]">Baik &amp; Rare:</strong> Beli dengan Diamond (≤ 100 DM) ·{' '}
+              <strong className="text-[#fde047]">Legenda &amp; Mitos:</strong> Eksklusif Kotak Legenda sahaja ·{' '}
+              <strong className="text-[#fef08a]">Pelan Star:</strong> Dibuka automatik untuk ahli Pelan Star.
+            </div>
 
-              return (
-                <div
-                  key={av.id}
-                  className={`flex flex-col justify-between rounded-2xl border p-5 transition-colors ${
-                    equipped
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/10'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
-                  }`}
-                >
-                  <div className="flex items-start gap-4">
-                    <OwnedAvatarBadge avatarId={av.id} size="lg" isHuman={equipped} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="truncate font-display text-base font-bold text-white">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {AVATAR_CATALOG.map((av) => {
+                const owned = user.ownedAvatars.includes(av.id);
+                const equipped = user.selectedAvatarId === av.id;
+                const rarityMeta = AVATAR_RARITY_LABELS[av.rarity];
+                const isDiamondShop = av.obtainMethod === 'SHOP_DIAMOND';
+                const isLegendOnly = av.obtainMethod === 'LEGEND_BOX';
+                const isStarOnly = av.obtainMethod === 'STAR_PLAN';
+                const canAfford = user.diamonds >= av.diamondPrice;
+
+                return (
+                  <div
+                    key={av.id}
+                    className={`flex flex-col justify-between rounded-2xl border p-5 transition-colors ${
+                      equipped
+                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]/10'
+                        : `${rarityMeta.borderClass} bg-[var(--bg-surface)]`
+                    }`}
+                  >
+                    <div className="flex items-start gap-4">
+                      <OwnedAvatarBadge avatarId={av.id} size="lg" isHuman={equipped} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[11px] font-bold uppercase tracking-[0.12em] ${rarityMeta.textClass}`}>
+                            {rarityMeta.label}
+                          </span>
+                          {owned && (
+                            <span className="shrink-0 text-[11px] font-semibold text-emerald-300">
+                              Dimiliki
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-0.5 truncate font-display text-base font-bold text-white">
                           {av.name}
                         </h3>
-                        {owned && (
-                          <span className="shrink-0 text-[11px] font-semibold tracking-wider text-emerald-300">
-                            OWNED
-                          </span>
-                        )}
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                          {av.description}
+                        </p>
+                        <p className="mt-2 text-xs tabular-nums">
+                          {av.obtainMethod === 'FREE' && (
+                            <span className="text-emerald-300">Percuma</span>
+                          )}
+                          {isDiamondShop && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-sky-300">
+                              <Gem className="h-3.5 w-3.5" />
+                              {av.diamondPrice} Diamond
+                            </span>
+                          )}
+                          {isLegendOnly && (
+                            <span className="text-[#fde047]">Kotak Legenda Sahaja</span>
+                          )}
+                          {isStarOnly && (
+                            <span className="text-[#fef08a]">Eksklusif Pelan Star</span>
+                          )}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                        {av.description}
-                      </p>
-                      <p className="mt-2 text-xs tabular-nums text-amber-300">
-                        {av.starPrice === 0 ? 'Percuma' : `${av.starPrice} Star`}
-                      </p>
+                    </div>
+
+                    <div className="mt-4 border-t border-white/10 pt-3">
+                      {owned ? (
+                        <button
+                          type="button"
+                          disabled={equipped || busyId === `eq_${av.id}`}
+                          onClick={() => handleEquipAvatar(av.id)}
+                          className={`flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold tracking-wider transition-colors ${
+                            equipped
+                              ? 'cursor-default bg-[var(--accent-primary)]/20 text-[var(--accent-primary)]'
+                              : 'border border-white/20 bg-black/35 text-white hover:border-[var(--accent-primary)]'
+                          }`}
+                        >
+                          {equipped ? (
+                            <>
+                              <UserCheck className="h-3.5 w-3.5" />
+                              SEDANG DIGUNAKAN
+                            </>
+                          ) : busyId === `eq_${av.id}` ? (
+                            'MENUKAR...'
+                          ) : (
+                            'GUNA AVATAR'
+                          )}
+                        </button>
+                      ) : isDiamondShop ? (
+                        <button
+                          type="button"
+                          disabled={!canAfford || busyId === `av_${av.id}`}
+                          onClick={() => handleBuyAvatar(av.id)}
+                          className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold tracking-wider text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Gem className="h-3.5 w-3.5" />
+                          {busyId === `av_${av.id}`
+                            ? 'MEMBELI...'
+                            : canAfford
+                            ? `BELI (${av.diamondPrice} DM)`
+                            : 'DIAMOND TIDAK CUKUP'}
+                        </button>
+                      ) : isLegendOnly ? (
+                        <button
+                          type="button"
+                          onClick={onOpenBoxes}
+                          className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#facc15]/45 bg-[#eab308]/10 px-4 py-2 text-xs font-semibold text-[#fde047] hover:bg-[#eab308]/20"
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          PRATONTON · BUKA KOTAK LEGENDA
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onOpenStarPlan}
+                          className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#facc15]/55 bg-[#eab308]/15 px-4 py-2 text-xs font-semibold text-[#fef08a] hover:bg-[#eab308]/25"
+                        >
+                          <Crown className="h-3.5 w-3.5" />
+                          PRATONTON · NAIK TARAF PELAN STAR
+                        </button>
+                      )}
                     </div>
                   </div>
-
-                  <div className="mt-4 pt-3 border-t border-white/10">
-                    {owned ? (
-                      <button
-                        type="button"
-                        disabled={equipped || busyId === `eq_${av.id}`}
-                        onClick={() => handleEquipAvatar(av.id)}
-                        className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-xs font-semibold tracking-wider transition-colors ${
-                          equipped
-                            ? 'bg-[var(--accent-primary)]/20 text-[var(--accent-primary)] cursor-default'
-                            : 'border border-white/20 bg-black/35 text-white hover:border-[var(--accent-primary)]'
-                        }`}
-                      >
-                        {equipped ? (
-                          <>
-                            <UserCheck className="h-3.5 w-3.5" />
-                            SEDANG DIGUNAKAN
-                          </>
-                        ) : busyId === `eq_${av.id}` ? (
-                          'MENUKAR...'
-                        ) : (
-                          'GUNA AVATAR'
-                        )}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={!canAfford || busyId === `av_${av.id}`}
-                        onClick={() => handleBuyAvatar(av.id)}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
-                      >
-                        <Star className="h-3.5 w-3.5 fill-current" />
-                        {busyId === `av_${av.id}`
-                          ? 'MEMBELI...'
-                          : canAfford
-                          ? `BELI (${av.starPrice} STAR)`
-                          : 'STAR TIDAK CUKUP'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Honest external provider notice modal (always dismissible!) */}
       {externalModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 shadow-2xl animate-rise-fade">
+          <div className="animate-rise-fade relative w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-6 shadow-2xl">
             <button
               type="button"
               onClick={() => setExternalModal(null)}
               aria-label="Tutup dialog"
-              className="absolute top-4 right-4 flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/40 text-[var(--text-secondary)] hover:text-white"
+              className="absolute top-4 right-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/15 bg-black/40 text-[var(--text-secondary)] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -675,7 +714,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setExternalModal(null)}
-                className="rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f]"
+                className="min-h-[40px] cursor-pointer rounded-lg bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold tracking-wider text-[#0a0a0f]"
               >
                 FAHAM
               </button>
@@ -683,12 +722,15 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           </div>
         </div>
       )}
-      {/* Full-screen 30-second Fact Reward reading session */}
+
       {factSession && (
         <FactRewardModal
           session={factSession}
           onClaimed={handleFactClaimed}
-          onCancelled={handleFactCancelled}
+          onCancelled={(msg) => {
+            setFactSession(null);
+            flash('err', msg);
+          }}
         />
       )}
     </div>
