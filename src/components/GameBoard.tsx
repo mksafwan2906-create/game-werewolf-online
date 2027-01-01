@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  BookMarked,
   BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Compass,
+  Copy,
   Crosshair,
   Eye,
+  Flame,
+  Gavel,
+  Heart,
   Loader2,
   LogOut,
   Moon,
@@ -18,6 +23,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  Swords,
   Trophy,
   Type,
   Vote,
@@ -25,42 +31,59 @@ import {
 } from 'lucide-react';
 import { POWER_UP_DEFS, type PowerUpId } from '../shared/economy.ts';
 import {
-  BASIC_ROLES_INFO,
+  ALL_ROLES_INFO,
+  type AnyNightSequenceRole,
   type ClientGameState,
+  type LanguageCode,
   type MorningRoleReportItem,
-  type NightSequenceRole,
   type PublicPlayerView,
   type PublicUserProfile,
 } from '../shared/types.ts';
+import { getStrings, resolveLang, roleLabel, ROLE_SHORT_DESC, teamLabel } from '../shared/i18n.ts';
 import { soundEngine } from '../utils/audio.ts';
 import { OwnedAvatarBadge } from './AvatarBadge.tsx';
+import { GameReportArchive } from './GameReportArchive.tsx';
 import { BG_DAY_PATH, BG_NIGHT_PATH, PlayerAvatar, RolePortrait } from './RoleArt.tsx';
 
 interface GameBoardProps {
   user: PublicUserProfile;
   game: ClientGameState;
+  lang?: LanguageCode;
   busy: boolean;
   error: string | null;
   onStartNight: () => void;
-  onSubmitNightAction: (payload: { skip?: boolean; targetId?: string | null }) => void;
+  onSubmitNightAction: (payload: {
+    skip?: boolean;
+    targetId?: string | null;
+    predictedTeam?: 'EVIL' | 'NEUTRAL' | null;
+  }) => void;
+  onSubmitJudgeAction?: (payload: {
+    action: 'DECLINE' | 'JUDGE' | 'TIEBREAK';
+    targetId?: string | null;
+  }) => void;
   onUsePowerUp: (powerUpId: PowerUpId) => void;
   onAdvanceNightStep: () => void;
   onAdvanceMorning: () => void;
   onSubmitVote: (targetId: string | null) => void;
   onAdvanceVoteResult: () => void;
-  onOpenGuidebook: () => void;
+  onOpenGuidebook: (book?: 'ROLES' | 'INTERACTIONS') => void;
   onConfirmExit: () => void;
   onPlayAgain: () => void;
   onReturnToMenu: () => void;
 }
 
-const NightRoleIcon: React.FC<{ role: NightSequenceRole; className?: string }> = ({
+const NightRoleIcon: React.FC<{ role: AnyNightSequenceRole; className?: string }> = ({
   role,
   className = 'h-4 w-4',
 }) => {
+  if (role === 'THIEF') return <Swords className={className} />;
+  if (role === 'GUARDIAN') return <Shield className={className} />;
+  if (role === 'DEVIL') return <Flame className={className} />;
   if (role === 'PEMBUNUH') return <Skull className={className} />;
   if (role === 'DOKTOR') return <Shield className={className} />;
   if (role === 'DETEKTIF') return <Crosshair className={className} />;
+  if (role === 'COPIER') return <Copy className={className} />;
+  if (role === 'ENVIOUS') return <Heart className={className} />;
   return <Sparkles className={className} />;
 };
 
@@ -146,12 +169,14 @@ const MorningRoleReportsGrid: React.FC<{
   reports: MorningRoleReportItem[];
   round: number;
   title?: string;
-}> = ({ reports, round, title }) => {
+  lang?: LanguageCode;
+}> = ({ reports, round, title, lang = 'ms' }) => {
   if (reports.length === 0) return null;
   return (
     <div>
       <h3 className="mb-3 font-display text-sm font-semibold tracking-[0.12em] text-[var(--accent-primary)]">
-        {title || `LAPORAN LENGKAP MALAM ${round}`}
+        {title ||
+          (lang === 'en' ? `COMPLETE NIGHT ${round} REPORT` : `LAPORAN LENGKAP MALAM ${round}`)}
       </h3>
       <div className="grid gap-2.5 sm:grid-cols-2">
         {reports.map((item) => {
@@ -189,10 +214,12 @@ const MorningRoleReportsGrid: React.FC<{
 export const GameBoard: React.FC<GameBoardProps> = ({
   user,
   game,
+  lang: langProp,
   busy,
   error,
   onStartNight,
   onSubmitNightAction,
+  onSubmitJudgeAction,
   onUsePowerUp,
   onAdvanceNightStep,
   onAdvanceMorning,
@@ -203,27 +230,34 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   onPlayAgain,
   onReturnToMenu,
 }) => {
+  const lang = resolveLang(langProp ?? user.settings.language);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [peramalChoice, setPeramalChoice] = useState<'ASK' | 'PREDICT'>('ASK');
+  const [predictedTeam, setPredictedTeam] = useState<'EVIL' | 'NEUTRAL'>('EVIL');
   const [showExitModal, setShowExitModal] = useState(false);
   const [showResultModal, setShowResultModal] = useState(false);
+  const [postGameTab, setPostGameTab] = useState<'ROLES' | 'REPORTS'>('ROLES');
   const [rolePanelOpen, setRolePanelOpen] = useState(true);
   const [voteSubmitting, setVoteSubmitting] = useState(false);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const logContainerRef = useRef<HTMLDivElement | null>(null);
   const voteTimerRef = useRef<number | null>(null);
   const gameIdRef = useRef<string>(game.id);
 
-  const myRoleInfo = BASIC_ROLES_INFO[game.myRole];
+  const myRoleInfo = ALL_ROLES_INFO[game.myRole];
+  const myDisplayTeamLabel = game.myTeamLabel || teamLabel(myRoleInfo.team, lang);
   const aliveCount = game.players.filter((p) => p.alive).length;
   const maxVoteCount = Math.max(1, ...game.voteTally.map((v) => v.count));
 
   const activeTurnItem = game.nightTurns.find((t) => t.role === game.activeNightRole) ?? null;
 
-  // Reset result modal when switching into a brand new game
+  // Reset result modal and post-game tab when switching into a brand new game
   useEffect(() => {
     if (gameIdRef.current !== game.id) {
       gameIdRef.current = game.id;
       setShowResultModal(false);
+      setPostGameTab('ROLES');
     }
   }, [game.id]);
 
@@ -236,15 +270,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     };
   }, []);
 
-  // Clear local selection when phase, round, or active night role shifts
+  // Clear local selection when phase, round, active night role, or judge prompt shifts
   useEffect(() => {
     setSelectedTargetId(null);
     setPeramalChoice('ASK');
-  }, [game.phase, game.round, game.activeNightRole]);
+    setPredictedTeam('EVIL');
+  }, [game.phase, game.round, game.activeNightRole, game.judgePrompt?.kind]);
 
-  // Smooth auto-scroll Host log
+  // Smooth auto-scroll ONLY inside the Host log container (never scrolls the main page)
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const el = logContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 120) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
   }, [game.hostMessages.length]);
 
   // Open end-game result modal + play victory music or sad trombone ONCE
@@ -319,14 +359,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     onAdvanceNightStep,
   ]);
 
+  const isJudgeDecision = Boolean(game.judgePrompt?.active && game.judgePrompt.kind === 'DECISION');
+  const isJudgeTiebreak = Boolean(game.judgePrompt?.active && game.judgePrompt.kind === 'TIEBREAK');
+
   const selectableIds = new Set<string>();
   if (game.phase === 'NIGHT_ACTION' && game.nightPrompt) {
     if (game.myRole !== 'PERAMAL' || peramalChoice === 'PREDICT') {
       for (const t of game.nightPrompt.validTargets) selectableIds.add(t.id);
     }
-  } else if (game.phase === 'VOTING' && game.canVote && !voteSubmitting) {
-    for (const p of game.players) {
-      if (p.alive && !p.isHuman) selectableIds.add(p.id);
+  } else if (game.phase === 'VOTING' && !voteSubmitting) {
+    if ((isJudgeDecision || isJudgeTiebreak) && game.judgePrompt) {
+      for (const t of game.judgePrompt.validTargets) selectableIds.add(t.id);
+    } else if (game.canVote) {
+      for (const p of game.players) {
+        if (p.alive && !p.isHuman) selectableIds.add(p.id);
+      }
     }
   }
 
@@ -343,8 +390,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     else if (game.myRole === 'DOKTOR') soundEngine.playSfx('save');
     else if (game.myRole === 'DETEKTIF') soundEngine.playSfx('shot');
     else if (game.myRole === 'PERAMAL') soundEngine.playSfx('oracle');
+    else soundEngine.playSfx('click');
 
-    onSubmitNightAction({ targetId: selectedTargetId });
+    if (game.myRole === 'PERAMAL' && game.nightPrompt.requiresPredictionTeam) {
+      onSubmitNightAction({ targetId: selectedTargetId, predictedTeam });
+    } else {
+      onSubmitNightAction({ targetId: selectedTargetId });
+    }
   };
 
   const handleVoteClick = () => {
@@ -362,27 +414,32 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const phaseTitle = (() => {
     switch (game.phase) {
       case 'ROLE_REVEAL':
-        return 'PERANAN RAHSIA ANDA';
+        return s.roleRevealPhase;
       case 'NIGHT_ACTION':
       case 'NIGHT_RESOLVING':
-        return `MALAM ${game.round}`;
+        return s.nightPhase(game.round);
       case 'MORNING_REPORT':
-        return `PAGI ${game.round}`;
+        return s.morningPhase(game.round);
       case 'VOTING':
-        return `UNDIAN PAGI ${game.round}`;
+        return s.votingPhase(game.round);
       case 'VOTE_RESULT':
-        return `KEPUTUSAN UNDIAN ${game.round}`;
+        return s.voteResultPhase(game.round);
       case 'FINISHED':
-        return 'PERMAINAN TAMAT';
+        return s.finishedPhase;
     }
   })();
 
   const actionButtonLabel = (() => {
-    if (game.myRole === 'PEMBUNUH') return 'SERANG SASARAN';
-    if (game.myRole === 'DOKTOR') return 'SELAMATKAN PEMAIN';
-    if (game.myRole === 'DETEKTIF') return 'TEMBAK SUSPEK';
-    if (game.myRole === 'PERAMAL') return 'SAHKAN RAMALAN';
-    return 'SAHKAN';
+    if (game.myRole === 'THIEF') return isEn ? 'STEAL ROLE' : 'CURI ROLE';
+    if (game.myRole === 'GUARDIAN') return isEn ? 'PROTECT PLAYER' : 'LINDUNGI PEMAIN';
+    if (game.myRole === 'DEVIL') return isEn ? 'CAST SHADOW BOND' : 'IKAT SHADOW BOND';
+    if (game.myRole === 'PEMBUNUH') return isEn ? 'ATTACK TARGET' : 'SERANG SASARAN';
+    if (game.myRole === 'DOKTOR') return isEn ? 'SAVE PLAYER' : 'SELAMATKAN PEMAIN';
+    if (game.myRole === 'DETEKTIF') return isEn ? 'SHOOT SUSPECT' : 'TEMBAK SUSPEK';
+    if (game.myRole === 'PERAMAL') return isEn ? 'CONFIRM PREDICTION' : 'SAHKAN RAMALAN';
+    if (game.myRole === 'COPIER') return isEn ? 'COPY THIS PLAYER' : 'COPY PEMAIN INI';
+    if (game.myRole === 'ENVIOUS') return isEn ? 'CHOOSE LOVED PLAYER' : 'PILIH PEMAIN DISAYANGI';
+    return s.confirm;
   })();
 
   const bgUrl = game.isNight ? BG_NIGHT_PATH : BG_DAY_PATH;
@@ -430,10 +487,22 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               {phaseTitle}
             </h1>
             <p className="truncate text-xs text-[var(--text-secondary)]">
+              <span
+                className={
+                  game.mode === 'ADVANCED'
+                    ? 'font-semibold text-amber-300'
+                    : 'font-semibold text-[var(--accent-primary)]'
+                }
+              >
+                {game.mode === 'ADVANCED' ? 'ADVANCED MODE' : 'BASIC MODE'}
+              </span>
+              <span aria-hidden="true" className="mx-1.5">
+                ·
+              </span>
               <span className="tabular-nums">
                 {aliveCount}/{game.totalPlayers}
               </span>{' '}
-              hidup
+              {s.aliveCountLabel}
               <span aria-hidden="true" className="mx-1.5">
                 ·
               </span>
@@ -443,7 +512,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   <span aria-hidden="true" className="mx-1.5">
                     ·
                   </span>
-                  <span className="text-red-300">Mod Penonton</span>
+                  <span className="text-red-300">{s.spectatorMode}</span>
                 </>
               )}
             </p>
@@ -455,13 +524,28 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             type="button"
             onClick={() => {
               soundEngine.playSfx('click');
-              onOpenGuidebook();
+              onOpenGuidebook('ROLES');
             }}
-            className="flex h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-3 text-xs font-semibold text-[var(--accent-primary)] transition-colors hover:border-[var(--accent-primary)]"
-            aria-label="Buka buku panduan"
+            className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-950/35 px-2.5 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-400"
+            aria-label="Buka Book 1: Main Role Guidebook"
+            title="Book 1: Main Role Guidebook"
           >
-            <BookOpen className="h-4 w-4" />
-            <span className="hidden sm:inline">GUIDEBOOK</span>
+            <BookOpen className="h-4 w-4 text-amber-400" />
+            <span className="hidden md:inline">BOOK 1</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playSfx('click');
+              onOpenGuidebook('INTERACTIONS');
+            }}
+            className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-red-500/40 bg-red-950/35 px-2.5 text-xs font-semibold text-red-200 transition-colors hover:border-red-400"
+            aria-label="Buka Book 2: Special Interaction"
+            title="Book 2: Special Interaction"
+          >
+            <BookMarked className="h-4 w-4 text-red-400" />
+            <span className="hidden md:inline">BOOK 2</span>
           </button>
 
           <button
@@ -489,24 +573,42 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold tracking-[0.16em] text-[var(--accent-primary)]">
                 <Moon className="h-3.5 w-3.5" />
-                <span>URUTAN GILIRAN MALAM {game.round}</span>
+                <span>
+                  {s.nightTrackerTitle} {game.round}
+                </span>
               </div>
               <span className="text-xs text-[var(--text-secondary)]">
                 {game.nightAllTurnsDone
-                  ? 'MORNING — STARTING...'
+                  ? isEn
+                    ? 'MORNING — STARTING...'
+                    : 'PAGI — BERMULA...'
                   : activeTurnItem?.status === 'SKIPPED' || activeTurnItem?.dead
-                  ? `${activeTurnItem.displayLabel} — DAH MATI (SKIPPED)`
+                  ? isEn
+                    ? `${activeTurnItem.displayLabel} — DEAD (SKIPPED)`
+                    : `${activeTurnItem.displayLabel} — DAH MATI (SKIPPED)`
                   : activeTurnItem?.status === 'COMPLETED'
-                  ? `${activeTurnItem.displayLabel} selesai — beralih ke giliran seterusnya...`
+                  ? isEn
+                    ? `${activeTurnItem.displayLabel} finished — moving to next turn...`
+                    : `${activeTurnItem.displayLabel} selesai — beralih ke giliran seterusnya...`
                   : game.nightStepAwaitingHuman && activeTurnItem
-                  ? `Giliran anda sebagai ${activeTurnItem.displayLabel}`
+                  ? isEn
+                    ? `Your turn as ${activeTurnItem.displayLabel}`
+                    : `Giliran anda sebagai ${activeTurnItem.displayLabel}`
                   : activeTurnItem
-                  ? `Host sedang memproses giliran ${activeTurnItem.displayLabel}...`
+                  ? isEn
+                    ? `Host is processing ${activeTurnItem.displayLabel}'s turn...`
+                    : `Host sedang memproses giliran ${activeTurnItem.displayLabel}...`
+                  : isEn
+                  ? 'Processing...'
                   : 'Memproses...'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+            <div
+              className={`grid grid-cols-2 gap-2.5 sm:gap-3 ${
+                game.nightTurns.length > 4 ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'
+              }`}
+            >
               {game.nightTurns.map((turn, idx) => {
                 const isDead = Boolean(turn.dead || turn.status === 'SKIPPED');
                 const isActive = !isDead && turn.status === 'IN_PROGRESS';
@@ -602,24 +704,28 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 </div>
                 <div className="sm:col-span-7">
                   <p className="text-xs font-semibold tracking-[0.18em] text-[var(--accent-primary)]">
-                    {myRoleInfo.teamLabel} · Peranan Rahsia Anda
+                    {myDisplayTeamLabel} · {isEn ? 'Your Secret Role' : 'Role Rahsia Anda'}
                   </p>
                   <h2 className="mt-2 font-display text-3xl font-bold text-white sm:text-4xl">
-                    {myRoleInfo.name}
+                    {roleLabel(game.myRole, lang)}
                   </h2>
                   <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-                    {myRoleInfo.powerSummary}
+                    {ROLE_SHORT_DESC[game.myRole][lang]}
                   </p>
                   <p className="mt-3 border-t border-white/10 pt-3 text-xs leading-relaxed text-[#d9d2e3]">
                     <span className="font-semibold text-[var(--accent-primary)]">
-                      Syarat Menang:{' '}
+                      {isEn ? 'Win Condition: ' : 'Syarat Menang: '}
                     </span>
-                    {myRoleInfo.winCondition}
+                    {isEn
+                      ? 'Follow your team victory rule in Book 2: Special Interaction.'
+                      : myRoleInfo.winCondition}
                   </p>
                   {game.rolesVerified && (
                     <p className="mt-3 flex items-center gap-1.5 text-xs text-emerald-300">
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      Semua {game.totalPlayers} pemain telah disahkan menerima tepat satu peranan.
+                      {isEn
+                        ? `All ${game.totalPlayers} players verified with exactly one role.`
+                        : `Semua ${game.totalPlayers} pemain telah disahkan menerima tepat satu role.`}
                     </p>
                   )}
                   <button
@@ -631,50 +737,89 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     }}
                     className="mt-6 w-full rounded-xl bg-[var(--accent-primary)] px-6 py-3.5 text-xs font-bold tracking-[0.16em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:opacity-60 sm:w-auto"
                   >
-                    {busy ? 'MEMULAKAN...' : 'MULAKAN MALAM PERTAMA'}
+                    {busy
+                      ? isEn
+                        ? 'STARTING...'
+                        : 'MEMULAKAN...'
+                      : isEn
+                      ? 'BEGIN FIRST NIGHT'
+                      : 'MULAKAN MALAM PERTAMA'}
                   </button>
                 </div>
               </div>
             </section>
           )}
 
-          {/* FINISHED COMPACT SUMMARY STRIP (always visible when modal closed or behind modal) */}
+          {/* FINISHED COMPACT SUMMARY STRIP + TABS (ROLES REVEAL / GAME REPORTS) */}
           {game.phase === 'FINISHED' && game.result && (
-            <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-6 py-5 animate-rise-fade">
-              <div>
-                <p className="text-xs font-semibold tracking-[0.16em] text-[var(--accent-primary)]">
-                  Permainan Tamat · Pendedahan Penuh
-                </p>
-                <h2 className="mt-1 font-display text-2xl font-bold text-white">
-                  {game.result.winnerTitle}
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{game.result.reason}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
+            <div className="space-y-4">
+              <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-6 py-5 animate-rise-fade">
+                <div>
+                  <p className="text-xs font-semibold tracking-[0.16em] text-[var(--accent-primary)]">
+                    {isEn ? 'Match Ended · Full Inspection Unlocked' : 'Permainan Tamat · Pendedahan & Arkib Penuh'}
+                  </p>
+                  <h2 className="mt-1 font-display text-2xl font-bold text-white">
+                    {game.result.winnerTitle}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{game.result.reason}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSfx('click');
+                      setShowResultModal(true);
+                    }}
+                    className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-strong)] bg-[var(--accent-primary)]/15 px-4 py-2.5 text-xs font-semibold tracking-wider text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary)]/25"
+                  >
+                    <Trophy className="h-3.5 w-3.5" />
+                    {isEn ? 'VIEW RESULT' : 'LIHAT KEPUTUSAN'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playSfx('click');
+                      onPlayAgain();
+                    }}
+                    className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {s.playAgainBtn}
+                  </button>
+                </div>
+              </section>
+
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0b0d1a]/85 p-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playSfx('click');
-                    setShowResultModal(true);
+                    setPostGameTab('ROLES');
                   }}
-                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-strong)] bg-[var(--accent-primary)]/15 px-4 py-2.5 text-xs font-semibold tracking-wider text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary)]/25"
+                  className={`flex-1 rounded-lg px-4 py-2.5 text-xs font-bold tracking-[0.14em] transition-all cursor-pointer ${
+                    postGameTab === 'ROLES'
+                      ? 'bg-[var(--accent-primary)] text-[#0a0a0f] shadow'
+                      : 'text-[var(--text-secondary)] hover:bg-white/5 hover:text-white'
+                  }`}
                 >
-                  <Trophy className="h-3.5 w-3.5" />
-                  LIHAT KEPUTUSAN
+                  {s.rolesRevealTab}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playSfx('click');
-                    onPlayAgain();
+                    setPostGameTab('REPORTS');
                   }}
-                  className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)]"
+                  className={`flex-1 rounded-lg px-4 py-2.5 text-xs font-bold tracking-[0.14em] transition-all cursor-pointer ${
+                    postGameTab === 'REPORTS'
+                      ? 'bg-emerald-400 text-[#05140e] shadow'
+                      : 'text-[var(--text-secondary)] hover:bg-white/5 hover:text-white'
+                  }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  MAIN SEMULA
+                  {s.gameReportsTab}
                 </button>
               </div>
-            </section>
+            </div>
           )}
 
           {/* CONTEXTUAL ACTION PANEL */}
@@ -688,10 +833,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   {game.nightPrompt ? (
                     <div>
                       <div className="flex items-center gap-2 text-[var(--accent-primary)]">
-                        {game.myRole === 'PEMBUNUH' && <Skull className="h-4 w-4" />}
-                        {game.myRole === 'DOKTOR' && <Shield className="h-4 w-4" />}
-                        {game.myRole === 'DETEKTIF' && <Crosshair className="h-4 w-4" />}
-                        {game.myRole === 'PERAMAL' && <Sparkles className="h-4 w-4" />}
+                        <NightRoleIcon role={game.nightPrompt.role as AnyNightSequenceRole} className="h-4 w-4" />
                         <h2 className="font-display text-lg font-bold text-white">
                           {game.nightPrompt.title}
                         </h2>
@@ -699,6 +841,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
                         {game.nightPrompt.instruction}
                       </p>
+                      {game.nightPrompt.note && (
+                        <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
+                          {game.nightPrompt.note}
+                        </p>
+                      )}
 
                       {game.myRole === 'PERAMAL' && peramalChoice === 'ASK' ? (
                         <div className="mt-5 flex flex-wrap gap-3">
@@ -726,36 +873,82 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                           </button>
                         </div>
                       ) : (
-                        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                          <p className="text-xs text-[var(--accent-primary)]">
-                            {selectedTargetId
-                              ? `Sasaran dipilih: ${
-                                  game.players.find((p) => p.id === selectedTargetId)?.name
-                                }`
-                              : 'Klik kad pemain di bawah untuk memilih sasaran.'}
-                          </p>
-                          <div className="flex items-center gap-2">
-                            {game.myRole === 'PERAMAL' && (
+                        <div className="mt-4 space-y-3">
+                          {game.myRole === 'PERAMAL' && game.nightPrompt.requiresPredictionTeam && (
+                            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/30 p-3">
+                              <span className="mr-1 text-xs font-semibold text-[var(--text-secondary)]">
+                                Teka Pasukan Sasaran:
+                              </span>
+                              {(game.nightPrompt.predictionTeams ?? ['EVIL', 'NEUTRAL']).map((t) => (
+                                <button
+                                  key={t}
+                                  type="button"
+                                  onClick={() => {
+                                    soundEngine.playSfx('click');
+                                    setPredictedTeam(t);
+                                  }}
+                                  className={`rounded-lg border px-3.5 py-1.5 text-xs font-bold tracking-wider transition-colors ${
+                                    predictedTeam === t
+                                      ? t === 'EVIL'
+                                        ? 'border-red-400 bg-red-600/30 text-red-100'
+                                        : 'border-violet-400 bg-violet-600/30 text-violet-100'
+                                      : 'border-white/15 bg-black/30 text-[var(--text-secondary)] hover:text-white'
+                                  }`}
+                                >
+                                  {t}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-xs text-[var(--accent-primary)]">
+                              {selectedTargetId
+                                ? `Sasaran dipilih: ${
+                                    game.players.find((p) => p.id === selectedTargetId)?.name
+                                  }${
+                                    game.myRole === 'PERAMAL' && game.nightPrompt.requiresPredictionTeam
+                                      ? ` (${predictedTeam})`
+                                      : ''
+                                  }`
+                                : 'Klik kad pemain di bawah untuk memilih sasaran.'}
+                            </p>
+                            <div className="flex items-center gap-2">
+                              {game.myRole === 'PERAMAL' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundEngine.playSfx('click');
+                                    setPeramalChoice('ASK');
+                                    setSelectedTargetId(null);
+                                  }}
+                                  className="rounded-lg border border-[var(--border-subtle)] px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-white"
+                                >
+                                  BATAL
+                                </button>
+                              )}
+                              {game.nightPrompt.canSkip && game.myRole !== 'PERAMAL' && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    soundEngine.playSfx('click');
+                                    onSubmitNightAction({ skip: true });
+                                  }}
+                                  className="rounded-lg border border-[var(--border-subtle)] bg-black/35 px-4 py-2.5 text-xs font-semibold text-white hover:border-white/30 disabled:opacity-40"
+                                >
+                                  LANGKAU
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => {
-                                  soundEngine.playSfx('click');
-                                  setPeramalChoice('ASK');
-                                  setSelectedTargetId(null);
-                                }}
-                                className="rounded-lg border border-[var(--border-subtle)] px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-white"
+                                disabled={!selectedTargetId || busy}
+                                onClick={confirmNightAction}
+                                className="rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                               >
-                                BATAL
+                                {busy ? 'MEMPROSES...' : actionButtonLabel}
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              disabled={!selectedTargetId || busy}
-                              onClick={confirmNightAction}
-                              className="rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                              {busy ? 'MEMPROSES...' : actionButtonLabel}
-                            </button>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -879,30 +1072,46 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* Current-Night-Only Compact Report Archive during active Night Phase */}
+                  <div className="mt-5 border-t border-white/10 pt-4">
+                    <GameReportArchive
+                      sections={game.reportArchive ?? []}
+                      lang={lang}
+                      locked={true}
+                      compact
+                    />
+                  </div>
                 </div>
               )}
 
-              {/* COMPLETE 4-ROLE MORNING REPORT */}
+              {/* COMPLETE ROLE MORNING REPORT */}
               {game.phase === 'MORNING_REPORT' && (
                 <div>
                   <h2 className="mb-1 font-display text-xl font-bold text-white">
-                    Pengumuman Pagi {game.round}
+                    {isEn ? `Morning ${game.round} Announcement` : `Pengumuman Pagi ${game.round}`}
                   </h2>
                   <p className="mb-4 text-xs text-[var(--text-secondary)]">
-                    Semua tindakan role malam ini dilaporkan mengikut urutan giliran (Villager
-                    dikecualikan). Identiti pemain kekal rahsia.
+                    {isEn
+                      ? 'All night role actions are reported in turn order (Villager excluded). Player identities remain hidden.'
+                      : 'Semua tindakan role malam ini dilaporkan mengikut urutan giliran (Villager dikecualikan). Identiti pemain kekal rahsia.'}
                   </p>
 
                   <MorningRoleReportsGrid
                     reports={game.lastMorningRoleReports}
                     round={game.round}
+                    lang={lang}
                   />
 
                   <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
                     <span className="text-xs text-[var(--text-secondary)]">
                       {game.detektifAlive
-                        ? 'Detektif masih hidup — tiada undian pagi ini.'
-                        : 'Detektif telah tiada — undian kampung wajib dijalankan.'}
+                        ? isEn
+                          ? 'Detective is alive — no voting this morning.'
+                          : 'Detective masih hidup — tiada Voting pagi ini.'
+                        : isEn
+                        ? 'Detective is dead — village voting is required.'
+                        : 'Detective telah mati — Voting kampung wajib dijalankan.'}
                     </span>
                     <button
                       type="button"
@@ -914,56 +1123,153 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       className="rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
                     >
                       {busy
-                        ? 'MEMPROSES...'
+                        ? isEn
+                          ? 'PROCESSING...'
+                          : 'MEMPROSES...'
                         : game.detektifAlive
-                        ? 'MALAM SETERUSNYA'
-                        : 'MULA UNDIAN'}
+                        ? isEn
+                          ? 'NEXT NIGHT'
+                          : 'MALAM SETERUSNYA'
+                        : isEn
+                        ? 'START VOTING'
+                        : 'MULA VOTING'}
                     </button>
                   </div>
                 </div>
               )}
 
               {game.phase === 'VOTING' && (
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2 text-[var(--accent-primary)]">
-                      <Vote className="h-4 w-4" />
-                      <h2 className="font-display text-lg font-bold text-white">
-                        Sesi Undian Pagi {game.round}
-                      </h2>
-                    </div>
-                    <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                      {voteSubmitting
-                        ? 'BOT sedang membuat keputusan dan Host sedang mengira semua undi...'
-                        : game.canVote
-                        ? selectedTargetId
-                          ? `Anda memilih untuk mengundi: ${
-                              game.players.find((p) => p.id === selectedTargetId)?.name
-                            }`
-                          : 'Pilih seorang pemain hidup di bawah untuk diundi keluar. Jika seri, tiada siapa tersingkir.'
-                        : 'Sebagai penonton, tekan butang untuk melihat keputusan undian BOT.'}
+                <div>
+                  {game.judgeStatusNote && (
+                    <p className="mb-3 rounded-lg border border-amber-500/35 bg-amber-950/30 px-3.5 py-2 text-xs text-amber-200">
+                      {game.judgeStatusNote}
                     </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy || voteSubmitting || (game.canVote && !selectedTargetId)}
-                    onClick={handleVoteClick}
-                    className="flex shrink-0 items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-5 py-3 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    {(busy || voteSubmitting) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    {busy || voteSubmitting
-                      ? 'MENGIRA UNDI...'
-                      : game.canVote
-                      ? 'HANTAR UNDI'
-                      : 'LIHAT KEPUTUSAN UNDIAN'}
-                  </button>
+                  )}
+
+                  {isJudgeDecision && game.judgePrompt && onSubmitJudgeAction ? (
+                    <div className="space-y-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-amber-300">
+                          <Gavel className="h-4 w-4" />
+                          <h2 className="font-display text-lg font-bold text-white">
+                            {game.judgePrompt.title}
+                          </h2>
+                        </div>
+                        <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                          {game.judgePrompt.instruction}
+                        </p>
+                        <p className="mt-2 text-xs text-[var(--accent-primary)]">
+                          {selectedTargetId
+                            ? `Sasaran dipilih: ${
+                                game.players.find((p) => p.id === selectedTargetId)?.name
+                              }`
+                            : 'Pilih seorang pemain hidup di bawah untuk dihakimi, atau tekan Tolak untuk undian biasa.'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={busy || !selectedTargetId}
+                          onClick={() => {
+                            if (!selectedTargetId) return;
+                            soundEngine.playSfx('vote');
+                            onSubmitJudgeAction({ action: 'JUDGE', targetId: selectedTargetId });
+                          }}
+                          className="flex items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Gavel className="h-3.5 w-3.5" />
+                          {busy ? 'MEMPROSES...' : 'HAKIMI PEMAIN'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            soundEngine.playSfx('click');
+                            onSubmitJudgeAction({ action: 'DECLINE' });
+                          }}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-black/35 px-5 py-2.5 text-xs font-semibold tracking-wider text-white transition-colors hover:border-white/30 disabled:opacity-40"
+                        >
+                          TOLAK (UNDIAN BIASA)
+                        </button>
+                      </div>
+                    </div>
+                  ) : isJudgeTiebreak && game.judgePrompt && onSubmitJudgeAction ? (
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-amber-300">
+                          <Gavel className="h-4 w-4" />
+                          <h2 className="font-display text-lg font-bold text-white">
+                            {game.judgePrompt.title}
+                          </h2>
+                        </div>
+                        <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                          {game.judgePrompt.instruction}
+                        </p>
+                        <p className="mt-2 text-xs text-[var(--accent-primary)]">
+                          {selectedTargetId
+                            ? `Calon seri dipilih: ${
+                                game.players.find((p) => p.id === selectedTargetId)?.name
+                              }`
+                            : 'Pilih salah seorang calon seri yang diserlahkan di bawah.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || !selectedTargetId}
+                        onClick={() => {
+                          if (!selectedTargetId) return;
+                          soundEngine.playSfx('vote');
+                          onSubmitJudgeAction({ action: 'TIEBREAK', targetId: selectedTargetId });
+                        }}
+                        className="flex shrink-0 items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-5 py-3 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Gavel className="h-3.5 w-3.5" />
+                        {busy ? 'MEMPROSES...' : 'SINGKIRKAN CALON SERI'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-[var(--accent-primary)]">
+                          <Vote className="h-4 w-4" />
+                          <h2 className="font-display text-lg font-bold text-white">
+                            Sesi Undian Pagi {game.round}
+                          </h2>
+                        </div>
+                        <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                          {voteSubmitting
+                            ? 'BOT sedang membuat keputusan dan Host sedang mengira semua undi...'
+                            : game.canVote
+                            ? selectedTargetId
+                              ? `Anda memilih untuk mengundi: ${
+                                  game.players.find((p) => p.id === selectedTargetId)?.name
+                                }`
+                              : 'Pilih seorang pemain hidup di bawah untuk diundi keluar. Jika seri, tiada siapa tersingkir (kecuali The Judge hidup).'
+                            : 'Sebagai penonton atau Judge yang menolak penghakiman, tekan butang untuk melihat keputusan undian.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || voteSubmitting || (game.canVote && !selectedTargetId)}
+                        onClick={handleVoteClick}
+                        className="flex shrink-0 items-center gap-2 rounded-lg bg-[var(--accent-primary)] px-5 py-3 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {(busy || voteSubmitting) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {busy || voteSubmitting
+                          ? 'MENGIRA UNDI...'
+                          : game.canVote
+                          ? 'HANTAR UNDI'
+                          : 'LIHAT KEPUTUSAN UNDIAN'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
               {game.phase === 'VOTE_RESULT' && (
                 <div>
                   <h2 className="font-display text-lg font-bold text-white">
-                    Keputusan Undian Pagi {game.round}
+                    {isEn ? `Morning ${game.round} Vote Result` : `Keputusan Voting Pagi ${game.round}`}
                   </h2>
                   <p className="mt-1.5 text-sm text-[#e5e0ec]">{game.voteOutcomeText}</p>
 
@@ -980,7 +1286,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                               </span>
                             </span>
                             <span className="font-bold tabular-nums text-[var(--accent-primary)]">
-                              {item.count} undi
+                              {item.count} {isEn ? 'votes' : 'undi'}
                             </span>
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -1003,7 +1309,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       }}
                       className="rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:opacity-50"
                     >
-                      {busy ? 'MEMPROSES...' : 'TERUSKAN MALAM'}
+                      {busy
+                        ? isEn
+                          ? 'PROCESSING...'
+                          : 'MEMPROSES...'
+                        : isEn
+                        ? 'CONTINUE TO NIGHT'
+                        : 'TERUSKAN MALAM'}
                     </button>
                   </div>
                 </div>
@@ -1020,16 +1332,34 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             </section>
           )}
 
-          {/* VILLAGE PLAYERS GRID — Full Faction-Colored Role Reveal when FINISHED */}
+          {/* POST-GAME FULL GAME REPORTS TAB */}
+          {game.phase === 'FINISHED' && postGameTab === 'REPORTS' && (
+            <section className="rounded-2xl border border-emerald-400/25 bg-[var(--bg-surface)]/92 p-5 sm:p-6 animate-rise-fade">
+              <GameReportArchive
+                sections={game.reportArchive ?? []}
+                lang={lang}
+                locked={false}
+              />
+            </section>
+          )}
+
+          {/* VILLAGE PLAYERS GRID — Full Faction-Colored Role Reveal when FINISHED (ROLES tab) */}
+          {(game.phase !== 'FINISHED' || postGameTab === 'ROLES') && (
           <section>
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-display text-sm font-semibold tracking-[0.14em] text-[var(--text-secondary)]">
                 {game.phase === 'FINISHED'
-                  ? `PENDEDAHAN PENUH ROLE (${game.players.length} PEMAIN)`
+                  ? isEn
+                    ? `FULL ROLE REVEAL (${game.players.length} PLAYERS)`
+                    : `PENDEDAHAN PENUH ROLE (${game.players.length} PEMAIN)`
+                  : isEn
+                  ? `PLAYERS (${game.players.length})`
                   : `SENARAI PEMAIN (${game.players.length})`}
               </h2>
               {selectableIds.size > 0 && (
-                <span className="text-xs text-[var(--accent-primary)]">Pilih sasaran</span>
+                <span className="text-xs text-[var(--accent-primary)]">
+                  {isEn ? 'Select target' : 'Pilih sasaran'}
+                </span>
               )}
             </div>
 
@@ -1037,7 +1367,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               className={`grid gap-3 ${
                 game.phase === 'FINISHED'
                   ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4'
-                  : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5'
+                  : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
               }`}
             >
               {game.players.map((player) => {
@@ -1103,11 +1433,18 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                               : 'text-[var(--accent-primary)]'
                           }`}
                         >
-                          {BASIC_ROLES_INFO[player.role].name.toUpperCase()}
+                          {ALL_ROLES_INFO[player.role].name.toUpperCase()}
                         </p>
                         <p className="mt-0.5 text-[11px] font-medium text-[#cfc9d8]">
-                          {BASIC_ROLES_INFO[player.role].teamLabel.toUpperCase()}
+                          {(player.teamLabel || ALL_ROLES_INFO[player.role].teamLabel).toUpperCase()}
                         </p>
+                        {player.enviousState && (
+                          <p className="mt-0.5 text-[10px] text-amber-200">
+                            {player.enviousState === 'LOVING'
+                              ? (isEn ? 'Loving State — Good Team' : 'Loving State — Good Team')
+                              : (isEn ? 'Envious State — Evil Team' : 'Envious State — Evil Team')}
+                          </p>
+                        )}
                         <p
                           className={`mt-1.5 text-[11px] font-semibold ${
                             player.alive ? 'text-emerald-300' : 'text-red-300'
@@ -1127,7 +1464,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                         </p>
                         {player.isHuman ? (
                           <p className="mt-1.5 text-[11px] font-medium text-[var(--accent-primary)]">
-                            {BASIC_ROLES_INFO[game.myRole].name}
+                            {ALL_ROLES_INFO[game.myRole].name}
                           </p>
                         ) : (
                           <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
@@ -1146,14 +1483,20 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               })}
             </div>
           </section>
+          )}
 
-          {/* Show final night's 4-role report below the revealed roles after game ends */}
-          {game.phase === 'FINISHED' && game.lastMorningRoleReports.length > 0 && (
+          {/* Show final night's role report below the revealed roles after game ends */}
+          {game.phase === 'FINISHED' && postGameTab === 'ROLES' && game.lastMorningRoleReports.length > 0 && (
             <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 p-5 sm:p-6">
               <MorningRoleReportsGrid
                 reports={game.lastMorningRoleReports}
                 round={game.round}
-                title={`LAPORAN MALAM TERAKHIR (MALAM ${game.round})`}
+                lang={lang}
+                title={
+                  isEn
+                    ? `FINAL NIGHT REPORT (NIGHT ${game.round})`
+                    : `LAPORAN MALAM TERAKHIR (MALAM ${game.round})`
+                }
               />
             </section>
           )}
@@ -1172,7 +1515,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             >
               <div className="flex items-center gap-2 text-xs font-semibold tracking-[0.14em] text-[var(--accent-primary)]">
                 <Eye className="h-4 w-4" />
-                <span>PERANAN SAYA</span>
+                <span>{s.myRoleTitle}</span>
               </div>
               {rolePanelOpen ? (
                 <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
@@ -1186,9 +1529,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 <div className="flex items-center gap-4">
                   <RolePortrait role={game.myRole} className="h-20 w-20 shrink-0 rounded-lg" />
                   <div>
-                    <p className="text-xs text-[var(--text-muted)]">{myRoleInfo.teamLabel}</p>
+                    <p className="text-xs text-[var(--text-muted)]">{myDisplayTeamLabel}</p>
                     <h3 className="font-display text-xl font-bold text-white">
-                      {myRoleInfo.name}
+                      {roleLabel(game.myRole, lang)}
                     </h3>
                     <p className="mt-0.5 text-xs text-[var(--accent-primary)]">
                       {myRoleInfo.nightOrderLabel}
@@ -1196,8 +1539,127 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   </div>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  {myRoleInfo.shortDesc}
+                  {ROLE_SHORT_DESC[game.myRole][lang]}
                 </p>
+
+                {game.mode === 'ADVANCED' && game.advancedStatus && (
+                  <div className="mt-3 space-y-1 border-t border-white/10 pt-3 text-xs text-[#e0d8ea]">
+                    <p className="mb-1 text-[11px] font-semibold tracking-wider text-amber-300">
+                      Status Rahsia Mod Lanjutan
+                    </p>
+                    {game.myRole === 'DOKTOR' && (
+                      <p>
+                        · Rawat diri sendiri:{' '}
+                        <strong>
+                          {game.advancedStatus.doctorSelfHealUsed ? 'Sudah digunakan' : 'Tersedia (1×)'}
+                        </strong>
+                      </p>
+                    )}
+                    {game.myRole === 'GUARDIAN' && game.advancedStatus.guardianLastTargetName && (
+                      <p>
+                        · Lindungan malam lepas: <strong>{game.advancedStatus.guardianLastTargetName}</strong>
+                      </p>
+                    )}
+                    {game.myRole === 'DEVIL' && game.advancedStatus.devilBondTargetName && (
+                      <p>
+                        · Mangsa Shadow Bond: <strong>{game.advancedStatus.devilBondTargetName}</strong>
+                      </p>
+                    )}
+                    {game.myRole === 'COPIER' && game.advancedStatus.copierTargetName && (
+                      <p>
+                        · Sasaran Salinan Kekal: <strong>{game.advancedStatus.copierTargetName}</strong>
+                      </p>
+                    )}
+                    {game.advancedStatus.thiefStolenFromName && (
+                      <p>
+                        · Kecurian Malam 1: <strong>{game.advancedStatus.thiefStolenFromName}</strong>
+                      </p>
+                    )}
+                    {game.myRole === 'ENVIOUS' && game.advancedStatus.enviousState && (
+                      <div className="mt-2 space-y-2 rounded-xl border border-fuchsia-400/25 bg-fuchsia-950/20 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-fuchsia-200">
+                            THE ENVIOUS
+                          </span>
+                          <span
+                            className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                              game.advancedStatus.enviousState === 'LOVING'
+                                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                : 'border-red-400/40 bg-red-500/15 text-red-200'
+                            }`}
+                          >
+                            {game.advancedStatus.enviousState === 'LOVING'
+                              ? 'LOVING STATE — GOOD TEAM'
+                              : 'ENVIOUS STATE — EVIL TEAM'}
+                          </span>
+                        </div>
+
+                        {game.advancedStatus.enviousState === 'ENVIOUS' ? (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] tabular-nums text-amber-100/90">
+                              <span>{isEn ? 'Nights in Envious State' : 'Malam dalam Envious State'}</span>
+                              <strong>{Math.min(3, game.advancedStatus.enviousNightsSpent)}/3</strong>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {[1, 2, 3].map((step) => {
+                                const filled = game.advancedStatus!.enviousNightsSpent >= step;
+                                return (
+                                  <div
+                                    key={step}
+                                    className={`h-2 rounded-full transition-colors ${
+                                      filled ? 'bg-amber-400' : 'bg-white/15'
+                                    }`}
+                                    title={`${isEn ? 'Night' : 'Malam'} ${step}: ${filled ? `${step}/3` : `${Math.min(3, game.advancedStatus!.enviousNightsSpent)}/3`}`}
+                                  />
+                                );
+                              })}
+                            </div>
+                            {game.advancedStatus.enviousNightsSpent >= 3 && (
+                              <p className="text-[11px] font-semibold text-amber-300">
+                                {isEn
+                                  ? 'YOUR TIME HAS COME! Choose one living player to love during your night turn.'
+                                  : 'MASA ANDA TELAH TIBA! Pilih seorang pemain hidup untuk disayangi pada giliran malam anda.'}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          game.advancedStatus.enviousLovedPlayerName && (
+                            <p className="text-[11px] text-emerald-100/90">
+                              {isEn ? 'Loved player:' : 'Pemain disayangi:'}{' '}
+                              <strong className="text-emerald-200">{game.advancedStatus.enviousLovedPlayerName}</strong>
+                            </p>
+                          )
+                        )}
+
+                        {game.advancedStatus.enviousBanner === 'ENTERED_LOVING' &&
+                          game.advancedStatus.enviousState === 'LOVING' && (
+                            <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/45 px-2.5 py-2 text-[11px] text-emerald-100">
+                              <p className="font-bold">
+                                {isEn ? 'YOU HAVE ENTERED LOVING STATE!' : 'ANDA TELAH MEMASUKI LOVING STATE!'}
+                              </p>
+                              <p>
+                                {isEn ? 'Your team is now GOOD.' : 'Pasukan anda kini ialah GOOD.'}
+                              </p>
+                            </div>
+                          )}
+
+                        {game.advancedStatus.enviousBanner === 'LOST_LOVE' &&
+                          game.advancedStatus.enviousState === 'ENVIOUS' && (
+                            <div className="rounded-lg border border-red-400/40 bg-red-950/45 px-2.5 py-2 text-[11px] text-red-100">
+                              <p className="font-bold">
+                                {isEn ? 'YOUR LOVE HAS BEEN LOST!' : 'CINTA ANDA TELAH HILANG!'}
+                              </p>
+                              <p>
+                                {isEn
+                                  ? 'You have returned to ENVIOUS STATE. You must complete three more nights before choosing again.'
+                                  : 'Anda telah kembali ke ENVIOUS STATE. Anda mesti melengkapkan tiga malam lagi sebelum memilih semula.'}
+                              </p>
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {game.myPowerUpClues.length > 0 && (
                   <div className="mt-3 border-t border-white/10 pt-3">
@@ -1233,11 +1695,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           <div className="flex min-h-[280px] flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92">
             <div className="border-b border-white/10 px-5 py-3.5">
               <h2 className="font-display text-xs font-semibold tracking-[0.14em] text-[var(--text-secondary)]">
-                DIALOG HOST & KAMPUNG
+                {s.hostLogTitle}
               </h2>
             </div>
 
-            <div className="max-h-[420px] flex-1 space-y-3 overflow-y-auto px-5 py-4">
+            <div ref={logContainerRef} className="max-h-[420px] flex-1 space-y-3 overflow-y-auto px-5 py-4">
               {game.hostMessages.map((msg) => (
                 <div
                   key={msg.id}
@@ -1262,7 +1724,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   <p>{msg.text}</p>
                 </div>
               ))}
-              <div ref={logEndRef} />
             </div>
           </div>
         </aside>
@@ -1317,14 +1778,24 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               id="result-modal-title"
               className="mt-2 font-display text-2xl font-bold text-white sm:text-3xl"
             >
-              {userWon ? 'TAHNIAH! ANDA MENANG!' : 'PERMAINAN TAMAT — ANDA KALAH'}
+              {userWon
+                ? isEn
+                  ? 'CONGRATULATIONS! YOU WON!'
+                  : 'TAHNIAH! ANDA MENANG!'
+                : isEn
+                ? 'MATCH ENDED — YOU LOST'
+                : 'PERMAINAN TAMAT — ANDA KALAH'}
             </h2>
             <p className="mt-2 text-xs text-[var(--text-secondary)]">{game.result.reason}</p>
 
             <p className="mt-5 text-sm leading-relaxed text-[#e6e0ee]">
               {userWon
-                ? 'Tahniah! Anda berjaya mengharungi permainan ini dan membuktikan strategi anda. Setiap keputusan membawa anda ke kemenangan. Teruskan cabaran dalam WEREWOLF: THE BROKEN ROLES!'
-                : 'Jangan kecewa! Setiap kekalahan memberikan pengalaman baharu. Cuba strategi yang berbeza dan kembali lebih bersedia dalam permainan seterusnya!'}
+                ? isEn
+                  ? 'Congratulations! You navigated the night and proved your strategy. Every decision carried you to victory in WEREWOLF: THE BROKEN ROLES!'
+                  : 'Tahniah! Anda berjaya mengharungi permainan ini dan membuktikan strategi anda. Setiap keputusan membawa anda ke kemenangan dalam WEREWOLF: THE BROKEN ROLES!'
+                : isEn
+                ? 'Do not give up! Every match reveals new patterns. Try a fresh strategy and return stronger next round!'
+                : 'Jangan kecewa! Setiap kekalahan memberikan pengalaman baharu. Cuba strategi berbeza dan kembali lebih bersedia!'}
             </p>
 
             <div className="mt-5 flex items-center justify-center gap-3 rounded-xl border border-white/10 bg-black/35 px-4 py-3">
@@ -1341,7 +1812,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             {game.result.newlyUnlockedAchievements.length > 0 && (
               <div className="mt-4 rounded-xl border border-[var(--border-strong)] bg-[var(--accent-primary)]/10 p-3.5 text-left">
                 <p className="mb-1.5 text-xs font-semibold tracking-wider text-[var(--accent-primary)]">
-                  Achievement Baharu Dibuka!
+                  {isEn ? 'New Achievement Unlocked!' : 'Achievement Baharu Dibuka!'}
                 </p>
                 <div className="space-y-1">
                   {game.result.newlyUnlockedAchievements.map((ach) => (
@@ -1354,7 +1825,20 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               </div>
             )}
 
-            <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playSfx('click');
+                setPostGameTab('REPORTS');
+                setShowResultModal(false);
+              }}
+              className="mt-5 w-full flex items-center justify-center gap-2 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-5 py-2.5 text-xs font-bold tracking-[0.14em] text-emerald-200 transition-colors hover:bg-emerald-500/25 cursor-pointer"
+            >
+              <BookMarked className="h-3.5 w-3.5" />
+              {s.viewArchiveBtn}
+            </button>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
                 type="button"
                 onClick={() => {
@@ -1365,7 +1849,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 className="flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-3 text-xs font-bold tracking-[0.14em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                MAIN SEMULA
+                {s.playAgainBtn}
               </button>
               <button
                 type="button"
@@ -1376,11 +1860,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 }}
                 className="rounded-xl border border-[var(--border-subtle)] bg-black/40 px-5 py-3 text-xs font-semibold tracking-[0.14em] text-white transition-colors hover:border-white/35"
               >
-                MENU UTAMA
+                {s.returnMenuBtn}
               </button>
             </div>
             <p className="mt-3 text-[11px] text-[var(--text-muted)]">
-              Tekan butang X di penjuru atas untuk melihat pendedahan penuh role setiap pemain.
+              {isEn
+                ? 'Press X at the top corner to inspect all revealed roles and full match reports.'
+                : 'Tekan butang X di penjuru atas untuk melihat pendedahan penuh role dan laporan perlawanan.'}
             </p>
           </div>
         </div>
@@ -1396,14 +1882,17 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         >
           <div className="w-full max-w-md rounded-2xl border border-red-500/40 bg-[var(--bg-surface)] p-7 shadow-2xl animate-rise-fade">
             <h2 id="exit-dialog-title" className="font-display text-xl font-bold text-white">
-              ADAKAH ANDA PASTI INGIN KELUAR?
+              {isEn ? 'ARE YOU SURE YOU WANT TO EXIT?' : 'ADAKAH ANDA PASTI INGIN KELUAR?'}
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Jika anda keluar, progres permainan semasa akan terhapus dan permainan ini perlu
-              dimulakan semula.
+              {isEn
+                ? 'If you leave, your current match progress will be discarded and you will need to start a new game.'
+                : 'Jika anda keluar, progres permainan semasa akan terhapus dan permainan ini perlu dimulakan semula.'}
             </p>
             <p className="mt-2 text-xs text-[var(--text-muted)]">
-              Akaun, pencapaian, bintang dan statistik kemenangan anda tidak akan terjejas.
+              {isEn
+                ? 'Your account, achievements, Stars, and win statistics will not be affected.'
+                : 'Akaun, pencapaian, Star dan statistik kemenangan anda tidak akan terjejas.'}
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
               <button
@@ -1414,7 +1903,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 }}
                 className="rounded-lg border border-[var(--border-subtle)] px-4 py-2.5 text-xs font-semibold tracking-wider text-white transition-colors hover:bg-white/10"
               >
-                KEMBALI
+                {s.back}
               </button>
               <button
                 type="button"
@@ -1425,7 +1914,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 }}
                 className="rounded-lg bg-[var(--accent-danger)] px-4 py-2.5 text-xs font-bold tracking-wider text-white transition-colors hover:bg-[var(--accent-danger-soft)]"
               >
-                YA, KELUAR
+                {isEn ? 'YES, EXIT' : 'YA, KELUAR'}
               </button>
             </div>
           </div>

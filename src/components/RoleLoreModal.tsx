@@ -1,13 +1,19 @@
-import { X, Shield, Skull, Sparkles, MapPin, HeartHandshake, AlertTriangle, Swords, Trophy, BookOpen, Compass, Zap } from 'lucide-react';
-import { BASIC_ROLES_INFO, type RoleId } from '../shared/types.ts';
-import { ROLE_LORE_ENTRIES } from '../shared/roleLore.ts';
+import { X, Shield, Skull, Sparkles, MapPin, HeartHandshake, AlertTriangle, Swords, Trophy, BookOpen, Compass, Zap, Lock, CheckCircle2 } from 'lucide-react';
+import {
+  ADVANCED_ROLE_LOCKED_HINT_EN,
+  ADVANCED_ROLE_LOCKED_HINT_MS,
+} from '../shared/economy.ts';
+import { ALL_ROLES_INFO, type AnyRoleId, type LanguageCode } from '../shared/types.ts';
+import { getRoleLoreEntry, type AdvancedRoleLoreEntry } from '../shared/roleLore.ts';
 import { RolePortrait } from './RoleArt.tsx';
 
 interface RoleLoreModalProps {
-  roleId: RoleId;
+  roleId: AnyRoleId;
   actualProbability?: number;
   level?: number;
   cards?: number;
+  unlocked?: boolean;
+  lang?: LanguageCode | null;
   onClose: () => void;
 }
 
@@ -16,10 +22,16 @@ export function RoleLoreModal({
   actualProbability,
   level,
   cards,
+  unlocked,
+  lang,
   onClose,
 }: RoleLoreModalProps) {
-  const lore = ROLE_LORE_ENTRIES[roleId];
-  const meta = BASIC_ROLES_INFO[roleId];
+  const lore = getRoleLoreEntry(roleId);
+  const meta = ALL_ROLES_INFO[roleId];
+  const isAdvanced = Boolean(meta.isAdvanced);
+  const isEn = lang === 'en';
+  const isLockedAdvanced = isAdvanced && unlocked === false;
+  const restrictions = isAdvanced ? (lore as AdvancedRoleLoreEntry).restrictions : [];
 
   const toneClass =
     lore.teamTone === 'EVIL'
@@ -63,12 +75,27 @@ export function RoleLoreModal({
               </h2>
               <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)] tabular-nums">
                 <span>Giliran Malam: {meta.nightOrderLabel}</span>
-                {typeof level === 'number' && <span>Tahap {level}</span>}
-                {typeof cards === 'number' && <span>{cards} Kad</span>}
-                {typeof actualProbability === 'number' && (
-                  <span className="text-[var(--accent-primary)]">
-                    Peluang Sebenar: {actualProbability.toFixed(1)}%
+                {isLockedAdvanced ? (
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-400/45 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold tracking-wider text-amber-200">
+                    <Lock className="h-3 w-3" />
+                    {isEn ? 'LOCKED' : 'DIKUNCI'}
                   </span>
+                ) : (
+                  <>
+                    {isAdvanced && (
+                      <span className="inline-flex items-center gap-1 rounded border border-emerald-400/45 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold tracking-wider text-emerald-200">
+                        <CheckCircle2 className="h-3 w-3" />
+                        {isEn ? 'OWNED' : 'DIMILIKI'}
+                      </span>
+                    )}
+                    {typeof level === 'number' && <span>{isEn ? `Level ${level}` : `Tahap ${level}`}</span>}
+                    {typeof cards === 'number' && <span>{cards} {isEn ? 'Cards' : 'Kad'}</span>}
+                    {typeof actualProbability === 'number' && (
+                      <span className="text-[var(--accent-primary)]">
+                        {isEn ? 'Actual Chance' : 'Peluang Sebenar'}: {actualProbability.toFixed(1)}%
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -196,10 +223,32 @@ export function RoleLoreModal({
               ))}
             </ul>
           </section>
+
+          {restrictions.length > 0 && (
+            <section className="space-y-2 rounded-md border border-amber-500/30 bg-amber-950/15 p-4">
+              <h3 className="font-display flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.14em] text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Had &amp; Sekatan
+              </h3>
+              <ul className="space-y-1.5 pl-4 text-xs text-amber-100 list-disc">
+                {restrictions.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end border-t border-[var(--border-subtle)] bg-black/25 px-5 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-black/25 px-5 py-3 sm:px-6">
+          {isLockedAdvanced ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              {isEn ? ADVANCED_ROLE_LOCKED_HINT_EN : ADVANCED_ROLE_LOCKED_HINT_MS}
+            </span>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

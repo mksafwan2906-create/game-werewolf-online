@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BASIC_ROLES_INFO, type RoleId } from '../shared/types.ts';
+import { ALL_ROLES_INFO, type AnyRoleId } from '../shared/types.ts';
 
 export const BG_NIGHT_PATH = '/src/assets/images/bg_moonlit_village_1798636951063.jpg';
 export const BG_DAY_PATH = '/src/assets/images/bg_day_dusk_1798636951323.jpg';
@@ -44,7 +44,7 @@ export const BrokenRolesLogo: React.FC<{ className?: string }> = ({ className = 
   </svg>
 );
 
-const RoleFallbackSvg: React.FC<{ role: RoleId }> = ({ role }) => {
+const RoleFallbackSvg: React.FC<{ role: AnyRoleId }> = ({ role }) => {
   if (role === 'JOKER') {
     return (
       <div className="relative flex h-full w-full items-center justify-center bg-gradient-to-br from-[#231136] via-[#130d1e] to-[#09090e]">
@@ -90,13 +90,13 @@ const RoleFallbackSvg: React.FC<{ role: RoleId }> = ({ role }) => {
 };
 
 export const RolePortrait: React.FC<{
-  role: RoleId;
+  role: AnyRoleId;
   className?: string;
 }> = ({ role, className = 'h-48 w-full' }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const meta = BASIC_ROLES_INFO[role];
+  const meta = ALL_ROLES_INFO[role];
 
-  if (!meta.imagePath || imgFailed) {
+  if (!meta?.imagePath || imgFailed) {
     return (
       <div className={`overflow-hidden rounded-xl border border-white/10 ${className}`}>
         <RoleFallbackSvg role={role} />

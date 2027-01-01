@@ -58,7 +58,7 @@ export const ROLE_LORE_ENTRIES: Record<RoleId, RoleLoreEntry> = {
       'Sesekali lindungi atau bersetuju dengan tuduhan penduduk lain agar kelihatan sebagai ahli Pasukan Baik yang jujur.',
     ],
     winningConditions:
-      'Menang bersama Pasukan Jahat apabila bilangan pemain yang masih hidup tinggal tiga orang termasuk Pembunuh (dalam mod Biasa), atau apabila syarat bilangan Pasukan Jahat menguasai kampung tercapai.',
+      'Menang bersama Pasukan Jahat apabila 2 pemain Evil masih hidup dan tepat 4 pemain kekal hidup, ATAU apabila 1 pemain Evil masih hidup dan tepat 3 pemain kekal hidup.',
     specialInteractions: [
       'Jika Doktor menyelamatkan sasaran anda pada malam yang sama, sasaran terselamat dan laporan pagi menyatakan sasaran berjaya diselamatkan.',
       'Jika anda menyerang Joker pada waktu malam, Joker akan tersingkir dan kalah — ini peluang selamat bagi Pembunuh.',
@@ -99,7 +99,7 @@ export const ROLE_LORE_ENTRIES: Record<RoleId, RoleLoreEntry> = {
       'Simpan maklumat siapa yang anda selamatkan sehingga detik genting supaya Pembunuh sukar membaca langkah anda.',
     ],
     winningConditions:
-      'Menang bersama Pasukan Baik apabila semua Pembunuh berjaya disingkirkan daripada permainan.',
+      'Menang bersama Pasukan Baik hanya apabila semua pemain Evil Team DAN Copier berjaya disingkirkan (Joker tidak perlu disingkirkan).',
     specialInteractions: [
       'Perlindungan hanya menghalang serangan Pembunuh pada waktu malam, bukan tembakan Detektif atau undian siang.',
       'Jika anda menyelamatkan mangsa serangan Pembunuh, mangsa kekal hidup dan anda tidak akan didedahkan dalam laporan pagi.',
@@ -140,7 +140,7 @@ export const ROLE_LORE_ENTRIES: Record<RoleId, RoleLoreEntry> = {
       'Apabila yakin terhadap seseorang yang berkelakuan pelik dan mengelak soalan secara konsisten, bertindaklah dengan tepat.',
     ],
     winningConditions:
-      'Menang bersama Pasukan Baik apabila Pembunuh berjaya ditembak tepat atau disingkirkan daripada permainan.',
+      'Menang bersama Pasukan Baik hanya apabila semua pemain Evil Team DAN Copier berjaya disingkirkan (Joker tidak perlu disingkirkan).',
     specialInteractions: [
       'Tembakan Detektif menembusi perlindungan Doktor.',
       'Jika anda menembak Joker, Joker menang secara serta-merta dan permainan berakhir.',
@@ -181,7 +181,7 @@ export const ROLE_LORE_ENTRIES: Record<RoleId, RoleLoreEntry> = {
       'Apabila tinggal sedikit pemain, kebarangkalian ramalan tepat meningkat mendadak — gunakan kelebihan ini.',
     ],
     winningConditions:
-      'Menang bersama Pasukan Baik apabila Pembunuh diteka dengan tepat atau disingkirkan daripada permainan.',
+      'Menang bersama Pasukan Baik hanya apabila semua pemain Evil Team DAN Copier berjaya disingkirkan (Joker tidak perlu disingkirkan).',
     specialInteractions: [
       'Ramalan tepat menamatkan permainan serta-merta tanpa mengira perlindungan Doktor.',
       'Ramalan yang tersilap (sama ada mengenai Penduduk, Doktor, Detektif atau Joker) menyebabkan Peramal tersingkir serta-merta.',
@@ -222,7 +222,7 @@ export const ROLE_LORE_ENTRIES: Record<RoleId, RoleLoreEntry> = {
       'Jika situasi kelihatan tidak pasti, pertimbangkan untuk melangkau undian daripada tersilap menyingkirkan ahli pasukan sendiri.',
     ],
     winningConditions:
-      'Menang bersama Pasukan Baik apabila semua Pembunuh berjaya disingkirkan.',
+      'Menang bersama Pasukan Baik hanya apabila semua pemain Evil Team DAN Copier berjaya disingkirkan (Joker tidak perlu disingkirkan).',
     specialInteractions: [
       'Tidak mempunyai giliran malam.',
       'Mungkin terselamat daripada serangan Pembunuh jika kebetulan dilindungi oleh Doktor.',
@@ -271,3 +271,289 @@ export const ROLE_LORE_ENTRIES: Record<RoleId, RoleLoreEntry> = {
     ],
   },
 };
+
+export interface AdvancedRoleLoreEntry {
+  id: import('./types.ts').AdvancedRoleId;
+  roleName: string;
+  teamLabel: string;
+  teamTone: 'GOOD' | 'EVIL' | 'NEUTRAL';
+  characterStory: string;
+  backgroundHistory: string;
+  residence: string;
+  personality: string;
+  specialAbilities: string;
+  strengths: string[];
+  weaknesses: string[];
+  howToPlay: string[];
+  strategies: string[];
+  winningConditions: string;
+  specialInteractions: string[];
+  restrictions: string[];
+}
+
+export const ADVANCED_ROLE_LORE_ENTRIES: Record<
+  import('./types.ts').AdvancedRoleId,
+  AdvancedRoleLoreEntry
+> = {
+  GUARDIAN: {
+    id: 'GUARDIAN',
+    roleName: 'Guardian',
+    teamLabel: 'Pasukan Baik (Good Team)',
+    teamTone: 'GOOD',
+    characterStory:
+      'Berdiri teguh di bawah bayangan menara kota lama, Guardian mengangkat perisai rune purba yang mampu menangkis serangan fizikal mahupun sumpahan malam. Setiap langkah perlindungannya menjadi benteng terakhir buat penduduk Ravencrest.',
+    backgroundHistory:
+      'Pewaris terakhir kesatria penjaga sempadan yang bersumpah melindungi kampung ketika ancaman malam kembali menjelma.',
+    residence: 'Kubu batu tua di laluan masuk selatan Kampung Ravencrest.',
+    personality: 'Setia, tabah, berdisiplin tinggi dan sentiasa mengutamakan nyawa orang lain.',
+    specialAbilities:
+      'Bertindak pada Langkah 2 (sebelum Pembunuh). Melindungi seorang pemain hidup lain sehingga tamat malam itu. Perlindungan menghalang serangan Pembunuh, tembakan Detektif dan kesan ramalan Peramal.',
+    strengths: [
+      'Menghalang tiga ancaman malam sekali gus: Pembunuh, Detektif dan Peramal.',
+      'Melindungi pemain penting daripada tembakan tersilap Detektif atau ramalan gagal.',
+      'Memberi masa bernilai kepada Pasukan Baik untuk mengumpul maklumat.',
+    ],
+    weaknesses: [
+      'Tidak boleh melindungi diri sendiri.',
+      'Wajib menukar sasaran berbeza setiap malam.',
+      'Perlindungan terputus serta-merta jika Guardian mati atau jika Devil memilih sasaran yang sama.',
+    ],
+    howToPlay: [
+      'Pada setiap malam, pilih pemain hidup yang paling berpotensi diserang.',
+      'Jangan ulang sasaran malam sebelumnya.',
+      'Pantau pergerakan pagi untuk meneka siapa yang mungkin menjadi sasaran Devil.',
+    ],
+    strategies: [
+      'Elakkan melindungi pemain yang terlalu menonjol sebagai sasaran Shadow Bond Devil.',
+      'Lindungi pemain yang dipercayai supaya mereka terselamat daripada tembakan tersilap Detektif.',
+    ],
+    winningConditions:
+      'Menang bersama Good Team hanya apabila semua pemain Evil Team DAN Copier berjaya disingkirkan (Joker tidak perlu disingkirkan).',
+    specialInteractions: [
+      'Jika Devil memilih pemain yang sama malam itu, Shadow Bond mematahkan perlindungan Guardian.',
+      'Jika Guardian mati pada waktu malam, perlindungan lenyap serta-merta tetapi pemain dilindungi tidak mati secara automatik.',
+      'Menghalang kesan ramalan Peramal sama ada betul ATAU salah (kedua-dua Peramal & sasaran terselamat).',
+    ],
+    restrictions: [
+      'Tidak boleh melindungi diri sendiri.',
+      'Mesti memilih pemain lain pada malam berikutnya.',
+    ],
+  },
+  DEVIL: {
+    id: 'DEVIL',
+    roleName: 'Devil',
+    teamLabel: 'Pasukan Jahat (Evil Team)',
+    teamTone: 'EVIL',
+    characterStory:
+      'Dari rekahan bara dan asap obsidian, Devil muncul membawa rantai bayangan yang tidak kelihatan oleh mata kasar. Sesiapa yang terikat oleh sumpah gelapnya berkongsi takdir kematian bersamanya.',
+    backgroundHistory:
+      'Entiti purba yang terikat di bawah kuil runtuh dan bangkit kembali apabila pertumpahan darah malam memanggil namanya.',
+    residence: 'Ruang bawah tanah runtuh berhampiran gereja lama di hujung kampung.',
+    personality: 'Tenang, manipulatif, penuh helah dan gemar menjadikan perisai musuh sebagai alat perangkap.',
+    specialAbilities:
+      'Bertindak pada Langkah 3 (selepas Guardian, sebelum Pembunuh). Memilih seorang pemain hidup sebagai sasaran Shadow Bond. Boleh menukar sasaran pada malam lain.',
+    strengths: [
+      'Mampu mematahkan perlindungan Guardian jika memilih sasaran yang sama.',
+      'Jika Devil mati, mangsa Shadow Bond turut mati bersama Devil.',
+      'Mencipta tekanan psikologi yang besar terhadap Detektif dan Judge.',
+    ],
+    weaknesses: [
+      'Jika mangsa Shadow Bond membunuh Devil secara langsung (contoh: Detektif menembak Devil), mangsa terselamat!',
+      'Pembunuh masih boleh tersilap menyerang Devil kerana tidak mengetahui identiti rakan sepasukan.',
+    ],
+    howToPlay: [
+      'Pilih pemain penting yang berpotensi dilindungi Guardian untuk memutuskan perisainya.',
+      'Tukar sasaran Shadow Bond apabila suspek utama kampung mula berubah.',
+    ],
+    strategies: [
+      'Ikat pemain yang anda syaki ialah Doktor atau Peramal supaya mereka turut tumbang jika anda disingkirkan.',
+      'Hati-hati memilih pemain yang berisiko menjadi Detektif supaya pengecualian pembunuh langsung tidak menyelamatkan mereka.',
+    ],
+    winningConditions:
+      'Menang bersama Evil Team apabila 2 pemain Evil masih hidup dan tepat 4 pemain kekal hidup, ATAU apabila 1 pemain Evil masih hidup dan tepat 3 pemain kekal hidup.',
+    specialInteractions: [
+      'Jika sasaran sama dengan Guardian, pemain menjadi sasaran Shadow Bond dan perlindungan Guardian terbatal.',
+      'Jika sasaran mati, Devil kekal hidup.',
+      'Jika Devil mati dibunuh terus oleh mangsa Shadow Bond, mangsa tersebut TERSELAMAT daripada kesan Shadow Bond.',
+    ],
+    restrictions: [
+      'Tidak boleh memilih diri sendiri atau pemain yang sudah mati.',
+    ],
+  },
+  COPIER: {
+    id: 'COPIER',
+    roleName: 'Copier',
+    teamLabel: 'Pasukan Neutral (Neutral Team)',
+    teamTone: 'NEUTRAL',
+    characterStory:
+      'Di balik topeng porselin retak dan cermin perak purba, Copier memerhati tanpa wajah sendiri. Dia menambat takdirnya pada seorang penduduk — hidup mati dan kemenangan yang bakal dicuri semuanya terpantul dalam cermin itu.',
+    backgroundHistory:
+      'Pengembara misteri tanpa nama yang hanya wujud melalui bayangan identiti orang lain.',
+    residence: 'Bilik cermin berdebu di tingkat atas rumah penginapan lama.',
+    personality: 'Pendiam, pemerhati tajam dan sentiasa berpihak kepada bayangannya sendiri.',
+    specialAbilities:
+      'Bertindak pada Langkah 8 (Malam 1 sahaja). Memilih seorang pemain secara kekal sebagai sasaran salinan. Copier berkongsi kematian sasaran serta merampas kemenangan pasukan sasaran secara individu!',
+    strengths: [
+      'Boleh merampas kemenangan pasukan lain secara solo.',
+      'Tidak perlu mendedahkan diri semasa fasa malam seterusnya.',
+    ],
+    weaknesses: [
+      'Jika sasaran yang disalin mati, Copier turut mati serta-merta.',
+      'Pilihan malam pertama adalah kekal dan tidak boleh ditukar.',
+      'Sah sebagai sasaran hukuman mati oleh The Judge.',
+    ],
+    howToPlay: [
+      'Pada malam pertama, pilih seorang pemain yang anda rasa paling sukar dibunuh dan paling berpeluang menang.',
+      'Selepas itu, bantu lindungi sasaran anda melalui undian tanpa mendedahkan kaitan anda.',
+    ],
+    strategies: [
+      'Perhatikan corak permainan dan pastikan sasaran anda tidak diundi keluar oleh kampung.',
+      'Jangan terlalu agresif mempertahankan sasaran supaya tidak mengundang syak The Judge.',
+    ],
+    winningConditions:
+      'Copier mengikut keputusan menang atau kalah pemain yang dipilih pada malam pertama.',
+    specialInteractions: [
+      'Jika sasaran mati atas apa jua sebab, Copier turut mati serta-merta.',
+      'Good Team tidak boleh menang selagi Copier masih hidup.',
+      'Copier ialah Neutral (bukan Evil) tetapi dikira dalam jumlah pemain hidup bagi had kemenangan Evil Team.',
+    ],
+    restrictions: [
+      'Hanya boleh memilih sekali pada malam pertama.',
+      'Tidak boleh menukar sasaran atau memilih diri sendiri.',
+    ],
+  },
+  THIEF: {
+    id: 'THIEF',
+    roleName: 'The Thief',
+    teamLabel: 'Sementara (Temporary)',
+    teamTone: 'NEUTRAL',
+    characterStory:
+      'Melangkah di atas bumbung basah kampung ketika bulan sabit tenggelam di balik awan, The Thief tidak mencari emas — dia mencuri identiti dan kuasa pemain lain sebelum sesiapa pun menyedarinya.',
+    backgroundHistory:
+      'Bekas dalang penyamaran kota besar yang terkenal mampu menukar wajah dan peranan dalam satu kelipan mata.',
+    residence: 'Tiada tempat tetap; sering berpindah di lorong sempit sekitar bumbung pasar.',
+    personality: 'Pantas, licik, mudah menyesuaikan diri dan penuh teka-teki.',
+    specialAbilities:
+      'Bertindak paling awal pada Langkah 1 (Malam 1 sahaja). Memilih seorang pemain untuk mencuri peranannya. Pemilik asal menjadi Villager. Jika memilih Villager, mereka bertukar identiti dan Villager asal kini mengambil giliran mencuri!',
+    strengths: [
+      'Mampu merampas peranan penting seperti Detektif, Pembunuh, Guardian atau Peramal.',
+      'Mengubah strategi permainan serta-merta pada malam pertama.',
+      'Terus menggunakan kebolehan peranan baharu mengikut jadual rasmi.',
+    ],
+    weaknesses: [
+      'Hanya boleh mencuri sekali sahaja.',
+      'Jika tersalah memilih Villager, anda sendiri menjadi Villager biasa!',
+    ],
+    howToPlay: [
+      'Pada malam pertama, pilih seorang pemain untuk mengambil alih peranannya.',
+      'Selepas bertukar peranan, mainlah sepenuhnya mengikut pasukan dan syarat kemenangan peranan baharu tersebut.',
+    ],
+    strategies: [
+      'Semak paparan Peranan Saya selepas giliran pertama supaya anda tahu identiti sebenar baharu anda.',
+    ],
+    winningConditions:
+      'Mengikuti syarat kemenangan peranan dan pasukan yang berjaya dicuri.',
+    specialInteractions: [
+      'Jika memilih peranan khas: Thief menjadi peranan itu, pemilik asal menjadi Villager.',
+      'Jika memilih Villager: Thief menjadi Villager, Villager asal menjadi Thief dan mengambil giliran mencuri.',
+      'Tiada peranan unik yang akan digandakan.',
+    ],
+    restrictions: [
+      'Hanya bertindak pada malam pertama sahaja.',
+      'Tidak boleh mencuri lebih daripada sekali.',
+    ],
+  },
+  JUDGE: {
+    id: 'JUDGE',
+    roleName: 'The Judge',
+    teamLabel: 'Pasukan Baik (Good Team)',
+    teamTone: 'GOOD',
+    characterStory:
+      'Duduk di kerusi kayu mahkamah kampung di bawah cahaya lilin malap, The Judge menunggu saat undang-undang biasa gagal. Apabila Detektif rebah, tukul kehakimannya menjadi penentu mutlak hidup dan mati.',
+    backgroundHistory:
+      'Bekas hakim agung yang memilih bersara di Ravencrest namun terpaksa mengangkat kembali neraca keadilan apabila kegelapan melanda.',
+    residence: 'Dewan penghakiman batu di sebelah utara dataran kampung.',
+    personality: 'Tegas, berwibawa, sukar dibaca dan mementingkan keadilan muktamad.',
+    specialAbilities:
+      'Tiada tindakan malam. Aktif dalam fasa undian HANYA selepas Detektif mati. Boleh memilih untuk menghakimi seorang pemain (Evil atau Copier tersingkir serta-merta) ATAU menolak untuk undian biasa. Juga pemutus seri undian tanpa risiko mati.',
+    strengths: [
+      'Boleh menyingkirkan Evil atau Copier walaupun tanpa undian terbanyak.',
+      'Memecahkan seri undian tanpa risiko kematian sendiri.',
+      'Mengawal arah fasa undian apabila Detektif telah tiada.',
+    ],
+    weaknesses: [
+      'Tidak aktif selagi Detektif masih hidup.',
+      'Salah menjatuhkan hukuman ke atas pemain tidak sah (Good) menyebabkan Judge sendiri mati!',
+      'Memilih Joker memberikan kemenangan individu serta-merta kepada Joker.',
+    ],
+    howToPlay: [
+      'Apabila Detektif mati, pilih antara menggunakan Kuasa Penghakiman Khas atau menolak ke undian biasa.',
+      'Gunakan kuasa khas hanya apabila benar-benar yakin sasaran ialah Evil atau Copier.',
+    ],
+    strategies: [
+      'Awasi pemain yang kelihatan mahu mengundang hukuman kerana mereka mungkin Joker.',
+      'Jika ragu-ragu, pilih Tolak supaya undian biasa berjalan dan simpan nyawa anda untuk pusingan seterusnya.',
+    ],
+    winningConditions:
+      'Menang bersama Good Team hanya apabila semua pemain Evil Team DAN Copier berjaya disingkirkan (Joker tidak perlu disingkirkan).',
+    specialInteractions: [
+      'Sasaran sah penghakiman: pemain Evil (Pembunuh, Devil, Envious dalam keadaan Evil) atau Copier.',
+      'Menghakimi Joker menamatkan permainan serta-merta dengan kemenangan Joker.',
+      'Keputusan memecah seri undian tidak membunuh Judge.',
+    ],
+    restrictions: [
+      'Tidak boleh aktif semasa Detektif hidup.',
+      'Hanya satu penghakiman khas bagi setiap fasa undian.',
+      'Jika menolak penghakiman khas, Judge tidak mengundi dalam undian biasa pusingan itu.',
+    ],
+  },
+  ENVIOUS: {
+    id: 'ENVIOUS',
+    roleName: 'The Envious',
+    teamLabel: 'Pasukan Berubah (Shifting Team)',
+    teamTone: 'NEUTRAL',
+    characterStory:
+      'Menyimpan loket hati retak yang berdenyut antara hijau cemburu dan emas kasih sayang, The Envious hidup di perbatasan dua emosi. Kesetiaan terakhirnya hanya ditentukan oleh siapa yang masih hidup di hatinya apabila malam terakhir berakhir.',
+    backgroundHistory:
+      'Penduduk terasing yang hati dan kesetiaannya sentiasa bergolak antara rasa dengki dan dambaan kasih.',
+    residence: 'Pondok taman terbiar di balik dinding batu timur kampung.',
+    personality: 'Emosional, misteri, tidak menentu tetapi amat setia kepada orang yang disayanginya.',
+    specialAbilities:
+      'Bermula dalam Keadaan Iri (Evil Team). Selepas menghabiskan 3 malam dalam keadaan ini, boleh memilih seorang pemain hidup untuk menjadi orang disayangi dan bertukar ke Keadaan Cinta (Good Team). Jika orang disayangi mati, kembali ke Keadaan Iri (Evil Team).',
+    strengths: [
+      'Boleh menukar kesetiaan pasukan mengikut keadaan permainan.',
+      'Fleksibel sama ada menyokong Evil Team atau Good Team.',
+    ],
+    weaknesses: [
+      'Perlu menunggu 3 malam penuh setiap kali berada dalam Keadaan Iri.',
+      'Kematian orang disayangi menyebabkan Envious terhumban semula ke Evil Team.',
+    ],
+    howToPlay: [
+      'Pada 3 malam pertama dalam Keadaan Iri, bantu Evil Team kekal hidup atau sembunyikan identiti anda.',
+      'Selepas 3 malam, pilih seorang pemain hidup yang berpeluang bertahan lama sebagai orang disayangi.',
+    ],
+    strategies: [
+      'Jangan pilih pemain yang kelihatan hampir mati kerana jika mereka gugur, anda kembali ke Keadaan Iri dan mula mengira 3 malam semula.',
+    ],
+    winningConditions:
+      'Keadaan akhir (Evil dalam Keadaan Iri / Good dalam Keadaan Cinta) menentukan kemenangan anda.',
+    specialInteractions: [
+      'Jika orang disayangi mati atas apa jua sebab (serangan, tembakan, ramalan, undian, Shadow Bond, dsb.), Envious serta-merta kembali ke Evil Team.',
+      'Hanya boleh menyayangi seorang pemain hidup pada satu masa.',
+    ],
+    restrictions: [
+      'Tidak boleh memilih pemain yang sudah mati atau diri sendiri.',
+      'Mesti melengkapkan 3 malam dalam Keadaan Iri sebelum memilih orang disayangi.',
+    ],
+  },
+};
+
+export function getRoleLoreEntry(
+  roleId: import('./types.ts').AnyRoleId,
+): RoleLoreEntry | AdvancedRoleLoreEntry {
+  if (roleId in ADVANCED_ROLE_LORE_ENTRIES) {
+    return ADVANCED_ROLE_LORE_ENTRIES[roleId as import('./types.ts').AdvancedRoleId];
+  }
+  return ROLE_LORE_ENTRIES[roleId as RoleId];
+}
+

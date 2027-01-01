@@ -51,10 +51,15 @@ export function OnlineWaitingRoom({
 }: OnlineWaitingRoomProps) {
   const [copied, setCopied] = useState(false);
   const [chatText, setChatText] = useState('');
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = chatContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 120) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
   }, [snapshot.chatMessages.length]);
 
   const handleCopyCode = async () => {
@@ -337,7 +342,7 @@ export function OnlineWaitingRoom({
             </span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+          <div ref={chatContainerRef} className="flex-1 overflow-y-auto space-y-2.5 pr-1">
             {snapshot.chatMessages.map((m) => (
               <div
                 key={m.id}
@@ -355,7 +360,6 @@ export function OnlineWaitingRoom({
                 <div className="break-words">{m.text}</div>
               </div>
             ))}
-            <div ref={chatEndRef} />
           </div>
 
           <form onSubmit={handleSend} className="mt-3 flex gap-2">

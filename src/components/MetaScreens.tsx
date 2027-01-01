@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Award,
   BarChart3,
+  BookMarked,
   BookOpen,
   CalendarCheck,
   CheckCircle2,
@@ -40,14 +41,17 @@ import {
   THEME_CATALOG,
 } from '../shared/economy.ts';
 import {
-  ADVANCE_ROLES_LOCKED,
+  ADVANCED_ROLES_INFO,
+  ALL_ADVANCED_ROLES,
   BASIC_ROLES_INFO,
   type DifficultyId,
   type DisplayMode,
+  type LanguageCode,
   type PublicUserProfile,
   type ThemeId,
   type UserSettings,
 } from '../shared/types.ts';
+import { getStrings, resolveLang, roleLabel, teamLabel } from '../shared/i18n.ts';
 import { soundEngine } from '../utils/audio.ts';
 import { OwnedAvatarBadge } from './AvatarBadge.tsx';
 import { CurrencyBar } from './CurrencyBar.tsx';
@@ -60,22 +64,31 @@ function getBackdropForTheme(theme?: ThemeId, plan?: 'FREE' | 'STAR'): string {
   return BG_NIGHT_PATH;
 }
 
-function formatDurationLabel(totalSeconds: number): { main: string; detail: string } {
+function formatDurationLabel(totalSeconds: number, lang: LanguageCode = 'ms'): { main: string; detail: string } {
   const safe = Math.max(0, Math.floor(totalSeconds || 0));
   if (safe < 60) {
-    return { main: `${safe} saat`, detail: 'Kurang 1 minit direkodkan' };
+    return lang === 'en'
+      ? { main: `${safe} sec`, detail: 'Less than 1 minute recorded' }
+      : { main: `${safe} saat`, detail: 'Kurang 1 minit direkodkan' };
   }
   const totalMinutes = Math.floor(safe / 60);
   const hours = safe / 3600;
   if (totalMinutes < 60) {
-    return { main: `${totalMinutes} min`, detail: `${hours.toFixed(1)} jam jumlah masa` };
+    return lang === 'en'
+      ? { main: `${totalMinutes} min`, detail: `${hours.toFixed(1)} total hours` }
+      : { main: `${totalMinutes} min`, detail: `${hours.toFixed(1)} jam jumlah masa` };
   }
   const wholeH = Math.floor(totalMinutes / 60);
   const remM = totalMinutes % 60;
-  return {
-    main: `${hours.toFixed(1)} jam`,
-    detail: `${wholeH} jam ${remM} minit jumlah masa`,
-  };
+  return lang === 'en'
+    ? {
+        main: `${hours.toFixed(1)} hr`,
+        detail: `${wholeH} hr ${remM} min total time`,
+      }
+    : {
+        main: `${hours.toFixed(1)} jam`,
+        detail: `${wholeH} jam ${remM} minit jumlah masa`,
+      };
 }
 
 function formatShortDateLabel(dateKey: string): string {
@@ -171,6 +184,7 @@ const MenuShell: React.FC<{
 // ---------------- 1. MENU UTAMA ----------------
 export const MainMenu: React.FC<{
   user: PublicUserProfile;
+  lang?: LanguageCode;
   onPlay: () => void;
   onOpenShop: () => void;
   onOpenLuckyWheel: () => void;
@@ -181,8 +195,10 @@ export const MainMenu: React.FC<{
   onOpenOptions: () => void;
   onOpenSettings: () => void;
   onOpenStarPlan: () => void;
+  onOpenBook: (book: 'ROLES' | 'INTERACTIONS') => void;
 }> = ({
   user,
+  lang: langProp,
   onPlay,
   onOpenShop,
   onOpenLuckyWheel,
@@ -193,7 +209,11 @@ export const MainMenu: React.FC<{
   onOpenOptions,
   onOpenSettings,
   onOpenStarPlan,
+  onOpenBook,
 }) => {
+  const lang = resolveLang(langProp ?? user.settings.language);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
   const backdrop = getBackdropForTheme(user.settings.theme, user.plan);
   const completedTasksCount =
     user.tasks.starTasks.filter((t) => t.claimed).length +
@@ -252,7 +272,7 @@ export const MainMenu: React.FC<{
             }`}
           >
             <Crown className="h-3.5 w-3.5 text-amber-400" />
-            {user.plan === 'STAR' ? 'PELAN STAR' : 'NAIK TARAF'}
+            {user.plan === 'STAR' ? s.starPlanBtn : s.upgradeBtn}
           </button>
 
           <button
@@ -264,7 +284,7 @@ export const MainMenu: React.FC<{
             className="flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-4 py-2 text-xs font-semibold tracking-wider text-white backdrop-blur-sm transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
           >
             <Settings className="h-4 w-4" />
-            TETAPAN
+            {s.settingsBtn}
           </button>
         </div>
       </header>
@@ -278,7 +298,7 @@ export const MainMenu: React.FC<{
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-6 pb-14 sm:px-10">
         <div className="max-w-2xl animate-rise-fade">
           <p className="mb-3 text-xs font-medium tracking-[0.22em] text-[var(--accent-primary)]">
-            Versi 2.0 · Peranan Asas
+            {isEn ? 'Version 2.0 · Basic & Advanced Modes' : 'Versi 2.0 · Basic & Advanced Mode'}
           </p>
           <h1
             className="font-display text-4xl font-bold leading-[1.08] tracking-[0.06em] text-white sm:text-6xl"
@@ -289,8 +309,7 @@ export const MainMenu: React.FC<{
             <span className="text-[var(--accent-primary)]">THE BROKEN ROLES</span>
           </h1>
           <p className="mt-5 max-w-md text-sm leading-relaxed text-[#cfc9d8]">
-            Siapa yang boleh dipercayai apabila bulan mula berdarah? Bongkar rahsia setiap pemain,
-            kumpul ganjaran dan naik taraf karakter pilihan anda.
+            {s.menuSubtitle}
           </p>
 
           {/* Tindakan utama */}
@@ -305,7 +324,7 @@ export const MainMenu: React.FC<{
             >
               <span className="flex items-center gap-3">
                 <Play className="h-4 w-4 fill-current" />
-                MAIN
+                {s.playBtn}
               </span>
               <span className="text-xs font-semibold opacity-75">→</span>
             </button>
@@ -321,7 +340,7 @@ export const MainMenu: React.FC<{
                 className="flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-amber-500/40 bg-amber-950/35 px-4 py-3 text-xs font-bold tracking-wider text-amber-200 backdrop-blur-sm transition-colors hover:border-amber-400 hover:bg-amber-900/45"
               >
                 <ShoppingBag className="h-3.5 w-3.5 text-amber-400" />
-                KEDAI
+                {s.shopBtn}
               </button>
 
               <button
@@ -333,9 +352,9 @@ export const MainMenu: React.FC<{
                 className="relative flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-950/35 px-4 py-3 text-xs font-bold tracking-wider text-sky-200 backdrop-blur-sm transition-colors hover:border-sky-400 hover:bg-sky-900/45"
               >
                 <RotateCw className="h-3.5 w-3.5 text-sky-400" />
-                RODA BERTUAH
+                {s.wheelBtn}
                 {user.notifications?.luckyWheel && (
-                  <NotificationDot label="Putaran percuma atau bonus tersedia" />
+                  <NotificationDot label={isEn ? 'Free spin or bonus available' : 'Putaran percuma atau bonus tersedia'} />
                 )}
               </button>
 
@@ -348,7 +367,7 @@ export const MainMenu: React.FC<{
                 className="flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-3 text-xs font-bold tracking-wider text-emerald-200 backdrop-blur-sm transition-colors hover:border-emerald-400 hover:bg-emerald-900/45"
               >
                 <Users className="h-3.5 w-3.5 text-emerald-400" />
-                PERANAN
+                {s.rolesBtn}
               </button>
 
               <button
@@ -360,9 +379,9 @@ export const MainMenu: React.FC<{
                 className="relative flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-purple-500/40 bg-purple-950/35 px-4 py-3 text-xs font-bold tracking-wider text-purple-200 backdrop-blur-sm transition-colors hover:border-purple-400 hover:bg-purple-900/45"
               >
                 <Package className="h-3.5 w-3.5 text-purple-400" />
-                KOTAK
+                {s.boxesBtn}
                 {user.notifications?.boxes && (
-                  <NotificationDot label="Kotak percuma atau bonus sedia dituntut" />
+                  <NotificationDot label={isEn ? 'Free or bonus box ready' : 'Kotak percuma atau bonus sedia dituntut'} />
                 )}
               </button>
             </div>
@@ -378,9 +397,9 @@ export const MainMenu: React.FC<{
                 className="relative flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-2.5 text-xs font-semibold tracking-wider text-white backdrop-blur-sm transition-all hover:border-[var(--accent-primary)] hover:bg-[var(--bg-surface-elevated)]"
               >
                 <ClipboardList className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                TUGASAN
+                {s.tasksBtn}
                 {user.notifications?.tasks && (
-                  <NotificationDot label="Ada ganjaran tugasan sedia dituntut" />
+                  <NotificationDot label={isEn ? 'Task reward ready to claim' : 'Ada ganjaran tugasan sedia dituntut'} />
                 )}
               </button>
               <button
@@ -392,7 +411,7 @@ export const MainMenu: React.FC<{
                 className="flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-2.5 text-xs font-semibold tracking-wider text-white backdrop-blur-sm transition-all hover:border-[var(--accent-primary)] hover:bg-[var(--bg-surface-elevated)]"
               >
                 <User className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                PROFIL
+                {s.profileBtn}
               </button>
               <button
                 type="button"
@@ -403,7 +422,52 @@ export const MainMenu: React.FC<{
                 className="flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-4 py-2.5 text-xs font-semibold tracking-wider text-white backdrop-blur-sm transition-all hover:border-[var(--accent-primary)] hover:bg-[var(--bg-surface-elevated)]"
               >
                 <Sliders className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                PILIHAN
+                {s.optionsBtn}
+              </button>
+            </div>
+
+            {/* Dua Buku Panduan Rasmi di Menu Utama */}
+            <div className="grid grid-cols-1 gap-2.5 sm:max-w-2xl sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playSfx('click');
+                  onOpenBook('ROLES');
+                }}
+                className="flex min-h-12 items-center gap-3 rounded-xl border border-amber-400/45 bg-gradient-to-r from-amber-950/55 to-[#17120c]/85 px-4 py-2.5 text-left backdrop-blur-sm transition-all hover:border-amber-300 hover:bg-amber-900/45"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-400/40 bg-amber-500/15">
+                  <BookOpen className="h-4 w-4 text-amber-300" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-extrabold tracking-wider text-amber-200">
+                    {s.book1Title}
+                  </span>
+                  <span className="block truncate text-[11px] text-[#d6cbb3]">
+                    {s.book1Sub}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playSfx('click');
+                  onOpenBook('INTERACTIONS');
+                }}
+                className="flex min-h-12 items-center gap-3 rounded-xl border border-red-400/45 bg-gradient-to-r from-red-950/55 to-[#190e12]/85 px-4 py-2.5 text-left backdrop-blur-sm transition-all hover:border-red-300 hover:bg-red-900/45"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-400/40 bg-red-500/15">
+                  <BookMarked className="h-4 w-4 text-red-300" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-extrabold tracking-wider text-red-200">
+                    {s.book2Title}
+                  </span>
+                  <span className="block truncate text-[11px] text-[#ddc4ca]">
+                    {s.book2Sub}
+                  </span>
+                </span>
               </button>
             </div>
           </div>
@@ -412,11 +476,11 @@ export const MainMenu: React.FC<{
 
       <footer className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 px-6 py-4 text-xs text-[var(--text-muted)] sm:px-10">
         <span>
-          @{user.username} · {user.plan === 'STAR' ? 'Pelan Star' : 'Pelan Percuma'} ·{' '}
-          {user.totalGames} perlawanan · {user.wins} menang
+          @{user.username} · {user.plan === 'STAR' ? (isEn ? 'Star Plan' : 'Pelan Star') : (isEn ? 'Free Plan' : 'Pelan Percuma')} ·{' '}
+          {user.totalGames} {s.footerMatches} · {user.wins} {s.footerWins}
         </span>
         <span className="tabular-nums">
-          {completedTasksCount}/{totalTasksCount} tugasan harian dituntut
+          {completedTasksCount}/{totalTasksCount} {s.footerTasksClaimed}
         </span>
       </footer>
     </div>
@@ -427,192 +491,205 @@ export const MainMenu: React.FC<{
 export const ModeSelection: React.FC<{
   theme?: ThemeId;
   plan?: 'FREE' | 'STAR';
+  lang?: LanguageCode;
   onBack: () => void;
   onSelectOffline: () => void;
   onSelectOnline: () => void;
   onOpenTutorial: () => void;
-}> = ({ theme, plan, onBack, onSelectOffline, onSelectOnline, onOpenTutorial }) => (
-  <MenuShell
-    title="PILIH MOD PERMAINAN"
-    subtitle="Tentukan cara anda ingin memasuki dunia WEREWOLF: THE BROKEN ROLES."
-    theme={theme}
-    plan={plan}
-    onBack={onBack}
-    rightSlot={
-      <button
-        type="button"
-        onClick={() => {
-          soundEngine.playSfx('click');
-          onOpenTutorial();
-        }}
-        className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3.5 py-2 text-xs font-semibold tracking-wider text-[var(--accent-primary)] transition-colors hover:border-[var(--accent-primary)]"
-      >
-        <BookOpen className="h-4 w-4" />
-        TUTORIAL
-      </button>
-    }
-  >
-    <div className="grid gap-6 md:grid-cols-2">
-      {/* Mod Luar Talian */}
-      <button
-        type="button"
-        onClick={() => {
-          soundEngine.playSfx('click');
-          onSelectOffline();
-        }}
-        className="group flex flex-col justify-between rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:bg-[var(--bg-surface-elevated)]"
-      >
-        <div>
-          <div className="flex items-center justify-between">
-            <WifiOff className="h-7 w-7 text-[var(--accent-primary)]" />
-            <span className="text-xs font-semibold tracking-[0.14em] text-[var(--accent-primary)]">
-              TERSEDIA
-            </span>
+}> = ({ theme, plan, lang: langProp, onBack, onSelectOffline, onSelectOnline, onOpenTutorial }) => {
+  const lang = resolveLang(langProp);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
+  return (
+    <MenuShell
+      title={s.modeTitle}
+      subtitle={s.modeSub}
+      theme={theme}
+      plan={plan}
+      onBack={onBack}
+      rightSlot={
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playSfx('click');
+            onOpenTutorial();
+          }}
+          className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3.5 py-2 text-xs font-semibold tracking-wider text-[var(--accent-primary)] transition-colors hover:border-[var(--accent-primary)]"
+        >
+          <BookOpen className="h-4 w-4" />
+          TUTORIAL
+        </button>
+      }
+    >
+      <div className="grid gap-6 md:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playSfx('click');
+            onSelectOffline();
+          }}
+          className="group flex flex-col justify-between rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:bg-[var(--bg-surface-elevated)]"
+        >
+          <div>
+            <div className="flex items-center justify-between">
+              <WifiOff className="h-7 w-7 text-[var(--accent-primary)]" />
+              <span className="text-xs font-semibold tracking-[0.14em] text-[var(--accent-primary)]">
+                {isEn ? 'AVAILABLE' : 'TERSEDIA'}
+              </span>
+            </div>
+            <h2 className="mt-6 font-display text-2xl font-bold text-white">{s.offlineTitle}</h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {isEn
+                ? 'Play against smart bots in Basic Mode (6–10 players) or Advanced Mode (12–20 players). Choose EASY, NORMAL, or HARD difficulty and earn +3 Stars per win.'
+                : 'Bermain menentang BOT pintar dalam Basic Mode (6–10 pemain) atau Advanced Mode (12–20 pemain). Pilih tahap kesukaran MUDAH, BIASA atau SUKAR dan kumpul +3 Star bagi setiap kemenangan.'}
+            </p>
           </div>
-          <h2 className="mt-6 font-display text-2xl font-bold text-white">MOD LUAR TALIAN</h2>
-          <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-            Bermain menentang 5 hingga 9 BOT pintar dengan logik strategi yang diprogramkan. Pilih
-            tahap kesukaran MUDAH, BIASA atau SUKAR dan kumpulkan +3 Star bagi setiap kemenangan.
-          </p>
-        </div>
-        <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-4 text-xs font-semibold tracking-wider text-[var(--accent-primary)]">
-          <span>PILIH MOD INI</span>
-          <span className="transition-transform group-hover:translate-x-1">→</span>
-        </div>
-      </button>
+          <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-4 text-xs font-semibold tracking-wider text-[var(--accent-primary)]">
+            <span>{isEn ? 'SELECT THIS MODE' : 'PILIH MOD INI'}</span>
+            <span className="transition-transform group-hover:translate-x-1">→</span>
+          </div>
+        </button>
 
-      {/* Mod Dalam Talian */}
-      <button
-        type="button"
-        onClick={() => {
-          soundEngine.playSfx('click');
-          onSelectOnline();
-        }}
-        className="group flex flex-col justify-between rounded-2xl border border-emerald-500/50 bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:border-emerald-400 hover:bg-[var(--bg-surface-elevated)]"
-      >
-        <div>
-          <div className="flex items-center justify-between">
-            <Globe className="h-7 w-7 text-emerald-400" />
-            <span className="text-xs font-semibold tracking-[0.14em] text-emerald-400">
-              TERSEDIA · LANGSUNG
-            </span>
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playSfx('click');
+            onSelectOnline();
+          }}
+          className="group flex flex-col justify-between rounded-2xl border border-emerald-500/50 bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:border-emerald-400 hover:bg-[var(--bg-surface-elevated)]"
+        >
+          <div>
+            <div className="flex items-center justify-between">
+              <Globe className="h-7 w-7 text-emerald-400" />
+              <span className="text-xs font-semibold tracking-[0.14em] text-emerald-400">
+                {isEn ? 'AVAILABLE · LIVE' : 'TERSEDIA · LANGSUNG'}
+              </span>
+            </div>
+            <h2 className="mt-6 font-display text-2xl font-bold text-white">{s.onlineTitle}</h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {isEn
+                ? 'Play live with real players online (Normal 1 Killer / Crazy 2 Killers). Supports 6–12 player rooms, human + bot mixes, isolated alive/dead chat, and +10 Stars per victory!'
+                : 'Bermain secara langsung bersama pemain sebenar melalui internet (Normal 1 Killer / Crazy 2 Killer). Sokong bilik 6–12 pemain, manusia + BOT, sembang hidup/mati terasing & ganjaran +10 Star setiap kemenangan!'}
+            </p>
           </div>
-          <h2 className="mt-6 font-display text-2xl font-bold text-white">MOD DALAM TALIAN</h2>
-          <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-            Bermain secara langsung bersama pemain sebenar melalui internet (Biasa 1 Pembunuh /
-            Crazy 2 Pembunuh). Sokong bilik 6–12 pemain, Manusia + Bot dengan masa tindakan semula
-            jadi, sembang hidup/mati terasing &amp; ganjaran +10 Star bagi setiap kemenangan!
-          </p>
-        </div>
-        <div className="mt-8 flex items-center justify-between border-t border-emerald-500/20 pt-4 text-xs font-semibold tracking-wider text-emerald-300">
-          <span>MASUK LOBI DALAM TALIAN</span>
-          <span className="transition-transform group-hover:translate-x-1">→</span>
-        </div>
-      </button>
-    </div>
-  </MenuShell>
-);
+          <div className="mt-8 flex items-center justify-between border-t border-emerald-500/20 pt-4 text-xs font-semibold tracking-wider text-emerald-300">
+            <span>{isEn ? 'ENTER ONLINE LOBBY' : 'MASUK LOBI ONLINE'}</span>
+            <span className="transition-transform group-hover:translate-x-1">→</span>
+          </div>
+        </button>
+      </div>
+    </MenuShell>
+  );
+};
 
 // ---------------- 3. PEMILIHAN PERANAN ----------------
 export const RoleSelection: React.FC<{
   theme?: ThemeId;
   plan?: 'FREE' | 'STAR';
+  lang?: LanguageCode;
   onBack: () => void;
   onSelectBasic: () => void;
-}> = ({ theme, plan, onBack, onSelectBasic }) => (
-  <MenuShell
-    title="MOD LUAR TALIAN — PILIH PERANAN"
-    subtitle="Pilih set peranan yang ingin dimainkan dalam pusingan ini."
-    theme={theme}
-    plan={plan}
-    onBack={onBack}
-  >
-    <div className="grid gap-6 md:grid-cols-2">
-      {/* Peranan Asas */}
-      <button
-        type="button"
-        onClick={() => {
-          soundEngine.playSfx('click');
-          onSelectBasic();
-        }}
-        className="group flex flex-col justify-between rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:bg-[var(--bg-surface-elevated)]"
-      >
-        <div>
-          <div className="flex items-center justify-between">
-            <Shield className="h-7 w-7 text-[var(--accent-primary)]" />
-            <span className="text-xs font-semibold tracking-[0.14em] text-[var(--accent-primary)]">
-              TERSEDIA
-            </span>
+  onSelectAdvanced: () => void;
+}> = ({ theme, plan, lang: langProp, onBack, onSelectBasic, onSelectAdvanced }) => {
+  const lang = resolveLang(langProp);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
+  return (
+    <MenuShell
+      title={s.roleSelectTitle}
+      subtitle={s.roleSelectSub}
+      theme={theme}
+      plan={plan}
+      onBack={onBack}
+    >
+      <div className="grid gap-6 md:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playSfx('click');
+            onSelectBasic();
+          }}
+          className="group flex flex-col justify-between rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:bg-[var(--bg-surface-elevated)]"
+        >
+          <div>
+            <div className="flex items-center justify-between">
+              <Shield className="h-7 w-7 text-[var(--accent-primary)]" />
+              <span className="text-xs font-semibold tracking-[0.14em] text-[var(--accent-primary)]">
+                {isEn ? 'AVAILABLE · 6–10 PLAYERS' : 'TERSEDIA · 6–10 PEMAIN'}
+              </span>
+            </div>
+            <h2 className="mt-6 font-display text-2xl font-bold text-white">{s.basicModeTitle}</h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {s.basicModeDesc}
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2 text-xs text-[#d6d0df]">
+              <span>· Killer ({teamLabel('EVIL', lang)})</span>
+              <span>· Doctor ({teamLabel('GOOD', lang)})</span>
+              <span>· Detective ({teamLabel('GOOD', lang)})</span>
+              <span>· Seer ({teamLabel('GOOD', lang)})</span>
+              <span>· Villager ({teamLabel('GOOD', lang)})</span>
+              <span>· Joker ({teamLabel('NEUTRAL', lang)})</span>
+            </div>
           </div>
-          <h2 className="mt-6 font-display text-2xl font-bold text-white">PERANAN ASAS</h2>
-          <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-            Enam peranan klasik yang seimbang untuk permainan penuh debaran: Pembunuh, Doktor,
-            Detektif, Peramal, Villager dan Joker.
-          </p>
-          <div className="mt-5 grid grid-cols-2 gap-2 text-xs text-[#d6d0df]">
-            <span>· Pembunuh (Jahat)</span>
-            <span>· Doktor (Baik)</span>
-            <span>· Detektif (Baik)</span>
-            <span>· Peramal (Baik)</span>
-            <span>· Villager (Baik)</span>
-            <span>· Joker (Neutral)</span>
+          <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-4 text-xs font-semibold tracking-wider text-[var(--accent-primary)]">
+            <span>{isEn ? 'CONTINUE TO SETUP' : 'TERUSKAN KE PERSEDIAAN'}</span>
+            <span className="transition-transform group-hover:translate-x-1">→</span>
           </div>
-        </div>
-        <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-4 text-xs font-semibold tracking-wider text-[var(--accent-primary)]">
-          <span>TERUSKAN KE TETAPAN</span>
-          <span className="transition-transform group-hover:translate-x-1">→</span>
-        </div>
-      </button>
+        </button>
 
-      {/* Peranan Lanjutan - Terkunci */}
-      <div
-        aria-disabled="true"
-        className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[var(--bg-surface)]/55 p-8 text-left opacity-70"
-      >
-        <div>
-          <div className="flex items-center justify-between">
-            <Swords className="h-7 w-7 text-[var(--text-muted)]" />
-            <span className="flex items-center gap-1.5 text-xs font-semibold tracking-[0.14em] text-[var(--text-muted)]">
-              <Lock className="h-3.5 w-3.5" />
-              AKAN DATANG
-            </span>
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playSfx('click');
+            onSelectAdvanced();
+          }}
+          className="group flex flex-col justify-between rounded-2xl border border-amber-500/50 bg-[var(--bg-surface)] p-8 text-left transition-all duration-200 hover:-translate-y-1 hover:border-amber-400 hover:bg-[var(--bg-surface-elevated)]"
+        >
+          <div>
+            <div className="flex items-center justify-between">
+              <Swords className="h-7 w-7 text-amber-400" />
+              <span className="text-xs font-semibold tracking-[0.14em] text-amber-300">
+                {isEn ? 'AVAILABLE · 12–20 PLAYERS' : 'TERSEDIA · 12–20 PEMAIN'}
+              </span>
+            </div>
+            <h2 className="mt-6 font-display text-2xl font-bold text-white">{s.advancedModeTitle}</h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
+              {s.advancedModeDesc}
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2 text-xs text-[#e6dfd1]">
+              {ALL_ADVANCED_ROLES.map((roleId) => {
+                const role = ADVANCED_ROLES_INFO[roleId];
+                return (
+                  <span key={role.id} className="truncate">
+                    · {roleLabel(role.id, lang)} ({teamLabel(role.team, lang)})
+                  </span>
+                );
+              })}
+            </div>
           </div>
-          <h2 className="mt-6 font-display text-2xl font-bold text-[#a49fb0]">PERANAN LANJUTAN</h2>
-          <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-muted)]">
-            Set peranan lanjutan dengan kuasa baharu yang lebih kompleks. Dikunci buat masa ini.
-          </p>
-          <div className="mt-5 space-y-2 border-t border-white/5 pt-4">
-            {ADVANCE_ROLES_LOCKED.map((role) => (
-              <div
-                key={role.id}
-                className="flex items-center justify-between text-xs text-[var(--text-muted)]"
-              >
-                <span className="flex items-center gap-2">
-                  <Lock className="h-3 w-3" />
-                  {role.name} · {role.team}
-                </span>
-                <span>Akan Datang</span>
-              </div>
-            ))}
+          <div className="mt-8 flex items-center justify-between border-t border-amber-500/20 pt-4 text-xs font-semibold tracking-wider text-amber-300">
+            <span>{isEn ? 'SELECT ROLES & START' : 'PILIH ROLE & MULA'}</span>
+            <span className="transition-transform group-hover:translate-x-1">→</span>
           </div>
-        </div>
-        <div className="mt-8 border-t border-white/5 pt-4 text-xs tracking-wider text-[var(--text-muted)]">
-          Akan diperkenalkan dalam versi hadapan
-        </div>
+        </button>
       </div>
-    </div>
-  </MenuShell>
-);
+    </MenuShell>
+  );
+};
 
 // ---------------- 4. TETAPAN PERMAINAN ----------------
 export const GameSetup: React.FC<{
   theme?: ThemeId;
   plan?: 'FREE' | 'STAR';
+  lang?: LanguageCode;
   onBack: () => void;
   onCreateGame: (totalPlayers: number, difficulty: DifficultyId) => Promise<void>;
   creating: boolean;
   error: string | null;
-}> = ({ theme, plan, onBack, onCreateGame, creating, error }) => {
+}> = ({ theme, plan, lang: langProp, onBack, onCreateGame, creating, error }) => {
+  const lang = resolveLang(langProp);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
   const [totalPlayers, setTotalPlayers] = useState(6);
   const [difficulty, setDifficulty] = useState<DifficultyId>('NORMAL');
 
@@ -622,25 +699,31 @@ export const GameSetup: React.FC<{
   const difficulties: Array<{ id: DifficultyId; label: string; desc: string }> = [
     {
       id: 'EASY',
-      label: 'MUDAH',
-      desc: 'BOT lebih mudah diperdaya dan kadang-kadang membuat kesilapan rawak.',
+      label: isEn ? 'EASY' : 'MUDAH',
+      desc: isEn
+        ? 'Bots are easier to mislead and occasionally make random mistakes.'
+        : 'BOT lebih mudah diperdaya dan kadang-kadang membuat kesilapan rawak.',
     },
     {
       id: 'NORMAL',
-      label: 'BIASA',
-      desc: 'BOT membuat keputusan seimbang dan mula mengesyaki berdasarkan kejadian pagi.',
+      label: isEn ? 'NORMAL' : 'BIASA',
+      desc: isEn
+        ? 'Bots make balanced decisions and form suspicions from morning events.'
+        : 'BOT membuat keputusan seimbang dan mula mengesyaki berdasarkan kejadian pagi.',
     },
     {
       id: 'HARD',
-      label: 'SUKAR',
-      desc: 'BOT lebih strategik, tajam memerhati dan mencabar tetapi masih boleh ditewaskan.',
+      label: isEn ? 'HARD' : 'SUKAR',
+      desc: isEn
+        ? 'Bots play more strategically and observe carefully while staying fair.'
+        : 'BOT lebih strategik, tajam memerhati dan mencabar tetapi masih adil.',
     },
   ];
 
   return (
     <MenuShell
-      title="TETAPAN PERMAINAN BAHARU"
-      subtitle="Tetapkan jumlah pemain dan tahap kebijaksanaan BOT sebelum Host mengagihkan peranan."
+      title={s.setupTitle}
+      subtitle={s.setupSub}
       theme={theme}
       plan={plan}
       onBack={onBack}
@@ -651,16 +734,16 @@ export const GameSetup: React.FC<{
           <div>
             <div className="flex items-end justify-between gap-4">
               <div>
-                <h2 className="font-display text-lg font-semibold text-white">Jumlah Pemain</h2>
+                <h2 className="font-display text-lg font-semibold text-white">{s.totalPlayers}</h2>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Minimum 6 dan maksimum 10 pemain termasuk anda.
+                  {isEn ? 'Minimum 6 and maximum 10 players including you.' : 'Minimum 6 dan maksimum 10 pemain termasuk anda.'}
                 </p>
               </div>
               <div className="text-right">
                 <span className="font-display text-3xl font-bold tabular-nums text-[var(--accent-primary)]">
                   {totalPlayers}
                 </span>
-                <p className="text-xs text-[var(--text-muted)]">1 anda + {botCount} BOT</p>
+                <p className="text-xs text-[var(--text-muted)]">{isEn ? `1 you + ${botCount} bots` : `1 anda + ${botCount} BOT`}</p>
               </div>
             </div>
 
@@ -698,9 +781,11 @@ export const GameSetup: React.FC<{
           <div className="h-px bg-white/10" />
 
           <div>
-            <h2 className="font-display text-lg font-semibold text-white">Tahap Kesukaran BOT</h2>
+            <h2 className="font-display text-lg font-semibold text-white">{s.botDifficulty}</h2>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Semua BOT hanya menggunakan maklumat awam dan logik permainan sebenar.
+              {isEn
+                ? 'All bots rely only on public information and fair gameplay logic.'
+                : 'Semua BOT hanya menggunakan maklumat awam dan logik permainan sebenar.'}
             </p>
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
               {difficulties.map((d) => {
@@ -753,15 +838,19 @@ export const GameSetup: React.FC<{
             }}
             className="min-h-12 w-full rounded-xl bg-[var(--accent-primary)] px-6 py-4 text-sm font-bold tracking-[0.16em] text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)] disabled:opacity-60"
           >
-            {creating ? 'MENGAGIHKAN PERANAN...' : 'CIPTA PERMAINAN'}
+            {creating ? s.creatingGame : s.createGame}
           </button>
         </div>
 
         {/* Kanan: Pratonton agihan peranan */}
         <div className="flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 lg:col-span-2">
-          <h2 className="font-display text-lg font-semibold text-white">Agihan Peranan Asas</h2>
+          <h2 className="font-display text-lg font-semibold text-white">
+            {isEn ? 'Basic Role Distribution' : 'Agihan Basic Roles'}
+          </h2>
           <p className="mt-1 text-xs text-[var(--text-secondary)]">
-            Host akan mengagihkan semua peranan mengikut pemberat kebarangkalian sebenar pada pelayan.
+            {isEn
+              ? 'The Host secretly assigns roles using your account role weights on the server.'
+              : 'Host akan mengagihkan semua role secara rawak mengikut pemberat sebenar pada pelayan.'}
           </p>
 
           <div className="mt-5 space-y-3 divide-y divide-white/5">
@@ -777,8 +866,8 @@ export const GameSetup: React.FC<{
               return (
                 <div key={roleId} className="flex items-center justify-between pt-3 first:pt-0">
                   <div>
-                    <p className="text-sm font-semibold text-white">{info.name}</p>
-                    <p className="text-xs text-[var(--text-muted)]">{info.teamLabel}</p>
+                    <p className="text-sm font-semibold text-white">{roleLabel(roleId, lang)}</p>
+                    <p className="text-xs text-[var(--text-muted)]">{teamLabel(info.team, lang)}</p>
                   </div>
                   <span className="font-display text-lg font-bold tabular-nums text-[var(--accent-primary)]">
                     ×{count}
@@ -883,14 +972,18 @@ export const AchievementsScreen: React.FC<{
 // ---------------- 6. PROFIL PEMAIN ----------------
 export const ProfileScreen: React.FC<{
   user: PublicUserProfile;
+  lang?: LanguageCode;
   onBack: () => void;
   onLogout: () => void;
   onOpenAvatarShop: () => void;
   onOpenStarPlan: () => void;
-}> = ({ user, onBack, onLogout, onOpenAvatarShop, onOpenStarPlan }) => {
+}> = ({ user, lang: langProp, onBack, onLogout, onOpenAvatarShop, onOpenStarPlan }) => {
+  const lang = resolveLang(langProp ?? user.settings.language);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
   const winRate = user.totalGames > 0 ? Math.round((user.wins / user.totalGames) * 100) : 0;
   const unlockedList = user.achievements.filter((a) => a.unlocked);
-  const playtimeFmt = formatDurationLabel(user.totalPlaytimeSeconds ?? 0);
+  const playtimeFmt = formatDurationLabel(user.totalPlaytimeSeconds ?? 0, lang);
 
   // Data sebenar untuk Carta 1: Masa Penggunaan Harian (7 hari terakhir)
   const usageSeries = useMemo(() => {
@@ -923,8 +1016,12 @@ export const ProfileScreen: React.FC<{
 
   return (
     <MenuShell
-      title="PROFIL PEMAIN"
-      subtitle="Semua rekod, mata wang, statistik penggunaan, avatar dan pelan disimpan secara kekal."
+      title={isEn ? 'PLAYER PROFILE' : 'PROFIL PEMAIN'}
+      subtitle={
+        isEn
+          ? 'All records, currencies, usage stats, avatars, and plan are permanently saved.'
+          : 'Semua rekod, mata wang, statistik penggunaan, avatar dan pelan disimpan secara kekal.'
+      }
       theme={user.settings.theme}
       plan={user.plan}
       onBack={onBack}
@@ -938,7 +1035,7 @@ export const ProfileScreen: React.FC<{
           className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-red-500/40 bg-red-950/30 px-4 py-2 text-xs font-semibold tracking-wider text-red-200 transition-colors hover:bg-red-900/50"
         >
           <LogOut className="h-3.5 w-3.5" />
-          LOG KELUAR
+          {s.logout}
         </button>
       }
     >
@@ -1020,10 +1117,10 @@ export const ProfileScreen: React.FC<{
         {/* Statistik perlawanan */}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           {[
-            { label: 'Jumlah Perlawanan', value: user.totalGames },
-            { label: 'Kemenangan', value: user.wins },
-            { label: 'Kekalahan', value: user.losses },
-            { label: 'Kadar Menang', value: `${winRate}%` },
+            { label: isEn ? 'Total Matches' : 'Jumlah Perlawanan', value: user.totalGames },
+            { label: isEn ? 'Wins' : 'Kemenangan', value: user.wins },
+            { label: isEn ? 'Losses' : 'Kekalahan', value: user.losses },
+            { label: isEn ? 'Win Rate' : 'Kadar Menang', value: `${winRate}%` },
           ].map((stat) => (
             <div
               key={stat.label}
@@ -1330,19 +1427,21 @@ export const ProfileScreen: React.FC<{
 
 // ---------------- 7. TETAPAN & PILIHAN ----------------
 export const SettingsScreen: React.FC<{
-  modeLabel: 'PILIHAN' | 'TETAPAN';
+  modeLabel: string;
   user: PublicUserProfile;
   settings: UserSettings;
+  lang?: LanguageCode;
   onBack: () => void;
   onUpdateSettings: (partial: Partial<UserSettings>) => Promise<void>;
   onOpenTutorial: () => void;
-  onOpenGuidebook: () => void;
+  onOpenGuidebook: (book?: 'ROLES' | 'INTERACTIONS') => void;
   onOpenStarPlan: () => void;
   onLogout: () => void;
 }> = ({
   modeLabel,
   user,
   settings,
+  lang: langProp,
   onBack,
   onUpdateSettings,
   onOpenTutorial,
@@ -1350,6 +1449,9 @@ export const SettingsScreen: React.FC<{
   onOpenStarPlan,
   onLogout,
 }) => {
+  const lang = resolveLang(langProp ?? settings.language);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
   const [saving, setSaving] = useState(false);
 
   const apply = async (partial: Partial<UserSettings>) => {
@@ -1362,8 +1464,8 @@ export const SettingsScreen: React.FC<{
   };
 
   const displays: Array<{ id: DisplayMode; name: string; desc: string }> = [
-    { id: 'full', name: 'Paparan Penuh', desc: 'Atmosfera penuh dengan kabus dan pencahayaan.' },
-    { id: 'compact', name: 'Paparan Ringkas', desc: 'Kurangkan kesan kabus untuk prestasi lancar.' },
+    { id: 'full', name: s.displayFull, desc: s.displayFullDesc },
+    { id: 'compact', name: s.displayCompact, desc: s.displayCompactDesc },
   ];
 
   const freeThemes = THEME_CATALOG.filter((t) => !t.exclusivePlan);
@@ -1372,28 +1474,113 @@ export const SettingsScreen: React.FC<{
   return (
     <MenuShell
       title={modeLabel}
-      subtitle="Sesuaikan tema latar belakang, muzik, kesan bunyi dan panduan permainan."
+      subtitle={
+        isEn
+          ? 'Customize language, background theme, audio, display mode, and guidebooks.'
+          : 'Sesuaikan bahasa, tema latar belakang, muzik, kesan bunyi dan panduan permainan.'
+      }
       theme={settings.theme}
       plan={user.plan}
       onBack={onBack}
     >
       <div className="mx-auto max-w-4xl space-y-6">
+        {/* Bahasa Aplikasi (Bilingual Switcher) */}
+        <section className="rounded-2xl border border-amber-400/35 bg-[var(--bg-surface)] p-6">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Globe className="h-5 w-5 text-amber-300" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  {s.languageSectionTitle}
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  {s.languageSectionDesc}
+                </p>
+              </div>
+            </div>
+            {saving && (
+              <span className="text-xs text-[var(--accent-primary)]">{s.langSaving}</span>
+            )}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                {
+                  code: 'ms' as LanguageCode,
+                  badge: 'BM',
+                  title: 'Bahasa Melayu',
+                  desc: 'Bahasa Melayu semula jadi dengan istilah permainan dalam English.',
+                },
+                {
+                  code: 'en' as LanguageCode,
+                  badge: 'EN',
+                  title: 'English',
+                  desc: 'Pure English experience across every screen, report, and guidebook.',
+                },
+              ]
+            ).map((opt) => {
+              const active = lang === opt.code;
+              return (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playSfx('click');
+                    apply({ language: opt.code });
+                  }}
+                  className={`flex items-start gap-3.5 rounded-xl border p-4 text-left transition-all cursor-pointer ${
+                    active
+                      ? 'border-amber-300 bg-amber-500/12 ring-1 ring-amber-300/35'
+                      : 'border-[var(--border-subtle)] bg-black/25 hover:border-white/25'
+                  }`}
+                >
+                  <span
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-black tracking-wider ${
+                      active
+                        ? 'bg-amber-300 text-[#120d05]'
+                        : 'border border-white/15 bg-black/40 text-amber-200'
+                    }`}
+                  >
+                    {opt.badge}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-white">{opt.title}</span>
+                      {active && (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-300" />
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs leading-snug text-[var(--text-muted)]">
+                      {opt.desc}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* Pemilihan Tema (3 Percuma + 3 Eksklusif Pelan Star) */}
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
           <div className="mb-4 flex items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-white">
-                Tema &amp; Suasana Latar Belakang
+                {isEn ? 'Background Themes & Atmosphere' : 'Tema & Suasana Latar Belakang'}
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                3 tema percuma untuk semua pemain dan 3 tema eksklusif untuk pemilik Pelan Star.
+                {isEn
+                  ? '3 free themes for all players and 3 exclusive themes for Star Plan owners.'
+                  : '3 tema percuma untuk semua pemain dan 3 tema eksklusif untuk pemilik Pelan Star.'}
               </p>
             </div>
-            {saving && <span className="text-xs text-[var(--accent-primary)]">Menyimpan...</span>}
+            {saving && (
+              <span className="text-xs text-[var(--accent-primary)]">{s.langSaving}</span>
+            )}
           </div>
 
           <p className="mb-2.5 text-xs font-semibold tracking-wider text-[var(--text-secondary)]">
-            TEMA PERCUMA
+            {isEn ? 'FREE THEMES' : 'TEMA PERCUMA'}
           </p>
           <div className="grid gap-3 sm:grid-cols-3">
             {freeThemes.map((t) => {
@@ -1430,7 +1617,7 @@ export const SettingsScreen: React.FC<{
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-amber-300">
               <Crown className="h-3.5 w-3.5" />
-              TEMA EKSKLUSIF PELAN STAR
+              {isEn ? 'STAR PLAN EXCLUSIVE THEMES' : 'TEMA EKSKLUSIF PELAN STAR'}
             </p>
             {user.plan !== 'STAR' && (
               <button
@@ -1441,7 +1628,7 @@ export const SettingsScreen: React.FC<{
                 }}
                 className="text-xs font-semibold text-amber-300 hover:underline"
               >
-                Aktifkan Pelan Star →
+                {isEn ? 'Activate Star Plan →' : 'Aktifkan Pelan Star →'}
               </button>
             )}
           </div>
@@ -1485,7 +1672,7 @@ export const SettingsScreen: React.FC<{
                       <div className="absolute inset-0 flex items-center justify-center bg-black/45">
                         <span className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-black/75 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                           <Lock className="h-3 w-3" />
-                          Pelan Star
+                          {isEn ? 'Star Plan' : 'Pelan Star'}
                         </span>
                       </div>
                     )}
@@ -1505,13 +1692,13 @@ export const SettingsScreen: React.FC<{
 
         {/* Kawalan audio */}
         <section className="space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
-          <h2 className="font-display text-base font-semibold text-white">Audio</h2>
+          <h2 className="font-display text-base font-semibold text-white">{s.audioTitle}</h2>
 
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5 text-sm text-white">
                 <Music className="h-4 w-4 text-[var(--accent-primary)]" />
-                <span>Muzik Latar</span>
+                <span>{s.musicLabel}</span>
               </div>
               <button
                 type="button"
@@ -1525,7 +1712,7 @@ export const SettingsScreen: React.FC<{
                     : 'border-white/15 bg-black/30 text-[var(--text-secondary)]'
                 }`}
               >
-                {settings.musicEnabled ? 'HIDUP' : 'SENYAP'}
+                {settings.musicEnabled ? (isEn ? 'ON' : 'HIDUP') : (isEn ? 'MUTE' : 'SENYAP')}
               </button>
             </div>
             <div className="flex items-center gap-3">
@@ -1535,7 +1722,7 @@ export const SettingsScreen: React.FC<{
                 max={100}
                 value={settings.musicVolume}
                 onChange={(e) => apply({ musicVolume: Number(e.target.value) })}
-                aria-label="Kelantangan muzik latar"
+                aria-label={s.musicLabel}
                 className="w-full accent-[var(--accent-primary)]"
               />
               <span className="w-10 text-right text-xs tabular-nums text-[var(--text-secondary)]">
@@ -1550,7 +1737,7 @@ export const SettingsScreen: React.FC<{
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5 text-sm text-white">
                 <Volume2 className="h-4 w-4 text-[var(--accent-primary)]" />
-                <span>Kesan Bunyi</span>
+                <span>{s.sfxLabel}</span>
               </div>
               <button
                 type="button"
@@ -1565,7 +1752,7 @@ export const SettingsScreen: React.FC<{
                     : 'border-white/15 bg-black/30 text-[var(--text-secondary)]'
                 }`}
               >
-                {settings.sfxEnabled ? 'HIDUP' : 'SENYAP'}
+                {settings.sfxEnabled ? (isEn ? 'ON' : 'HIDUP') : (isEn ? 'MUTE' : 'SENYAP')}
               </button>
             </div>
             <div className="flex items-center gap-3">
@@ -1576,7 +1763,7 @@ export const SettingsScreen: React.FC<{
                 value={settings.sfxVolume}
                 onChange={(e) => apply({ sfxVolume: Number(e.target.value) })}
                 onMouseUp={() => soundEngine.playSfx('click')}
-                aria-label="Kelantangan kesan bunyi"
+                aria-label={s.sfxLabel}
                 className="w-full accent-[var(--accent-primary)]"
               />
               <span className="w-10 text-right text-xs tabular-nums text-[var(--text-secondary)]">
@@ -1590,7 +1777,7 @@ export const SettingsScreen: React.FC<{
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
           <div className="mb-4 flex items-center gap-2 text-white">
             <Monitor className="h-4 w-4 text-[var(--accent-primary)]" />
-            <h2 className="font-display text-base font-semibold">Pilihan Paparan</h2>
+            <h2 className="font-display text-base font-semibold">{s.displayTitle}</h2>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {displays.map((d) => {
@@ -1629,18 +1816,29 @@ export const SettingsScreen: React.FC<{
               className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-black/30 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[var(--accent-primary)]"
             >
               <BookOpen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              BUKA TUTORIAL
+              {s.openTutorial}
             </button>
             <button
               type="button"
               onClick={() => {
                 soundEngine.playSfx('click');
-                onOpenGuidebook();
+                onOpenGuidebook('ROLES');
               }}
-              className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-black/30 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-[var(--accent-primary)]"
+              className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-950/25 px-4 py-2.5 text-xs font-semibold text-amber-100 transition-colors hover:border-amber-400"
             >
-              <BookOpen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              BUKU PANDUAN
+              <BookOpen className="h-3.5 w-3.5 text-amber-400" />
+              {s.book1Short}: ROLES
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playSfx('click');
+                onOpenGuidebook('INTERACTIONS');
+              }}
+              className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-red-500/40 bg-red-950/25 px-4 py-2.5 text-xs font-semibold text-red-100 transition-colors hover:border-red-400"
+            >
+              <BookMarked className="h-3.5 w-3.5 text-red-400" />
+              {s.book2Short}: INTERACTIONS
             </button>
           </div>
 
@@ -1653,7 +1851,7 @@ export const SettingsScreen: React.FC<{
             className="flex min-h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-red-500/40 bg-red-950/35 px-4 py-2.5 text-xs font-semibold tracking-wider text-red-200 transition-colors hover:bg-red-900/55"
           >
             <LogOut className="h-3.5 w-3.5" />
-            LOG KELUAR
+            {s.logout}
           </button>
         </section>
       </div>

@@ -10,8 +10,11 @@ import {
   type ClientGameState,
   type DifficultyId,
   type GamePhase,
+  type GameReportEvent,
+  type GameReportSection,
   type GameSummaryResult,
   type HostMessage,
+  type LanguageCode,
   type MorningRoleReportItem,
   type NightActionPrompt,
   type NightSequenceRole,
@@ -19,11 +22,13 @@ import {
   type NightTurnStatus,
   type PowerUpClueItem,
   type PublicPlayerView,
+  type ReportEventKind,
   type RoleId,
   type TeamId,
   type VoteTallyItem,
   type WinnerOutcome,
 } from '../src/shared/types.ts';
+import { formatRoleReport, resolveLang, roleLabel, winnerLabel } from '../src/shared/i18n.ts';
 import {
   consumePowerUp,
   findUserById,
@@ -60,7 +65,7 @@ interface NightActionsRecord {
   peramalTargetId: string | null;
 }
 
-interface GameSession {
+export interface GameSession {
   id: string;
   ownerUserId: string;
   difficulty: DifficultyId;
@@ -86,6 +91,16 @@ interface GameSession {
   lastVoteTally: VoteTallyItem[];
   voteOutcomeText: string | null;
   lastVoteEliminatedId: string | null;
+  reportArchive: GameReportSection[];
+  reportEventKeys: Set<string>;
+  nightFlagsRound: number;
+  nightKillerDoctorResolved: boolean;
+  nightDetectiveResolved: boolean;
+  nightSeerResolved: boolean;
+  nightPendingWin: { winner: WinnerOutcome; reasonMs: string; reasonEn: string } | null;
+  nightPendingReports: MorningRoleReportItem[];
+  nightPendingSummary: string[];
+  nightEliminatedCount: number;
   winner: WinnerOutcome | null;
   winnerReason: string | null;
   recorded: boolean;
@@ -304,10 +319,6 @@ function isDetektifAlive(session: GameSession): boolean {
   return session.players.some((p) => p.role === 'DETEKTIF' && p.alive);
 }
 
-function isPembunuhAlive(session: GameSession): boolean {
-  return session.players.some((p) => p.role === 'PEMBUNUH' && p.alive);
-}
-
 function weightedPick(
   candidates: InternalPlayer[],
   scoreFn: (p: InternalPlayer) => number,
@@ -417,6 +428,16 @@ export function createGameSession(
     lastVoteTally: [],
     voteOutcomeText: null,
     lastVoteEliminatedId: null,
+    reportArchive: [],
+    reportEventKeys: new Set<string>(),
+    nightFlagsRound: 1,
+    nightKillerDoctorResolved: false,
+    nightDetectiveResolved: false,
+    nightSeerResolved: false,
+    nightPendingWin: null,
+    nightPendingReports: [],
+    nightPendingSummary: [],
+    nightEliminatedCount: 0,
     winner: null,
     winnerReason: null,
     recorded: false,
@@ -509,6 +530,14 @@ export function startNightPhase(session: GameSession): void {
   session.humanNightActionDone = false;
   session.nightStepIndex = 0;
   session.nightTurnStatuses = emptyTurnStatuses();
+  session.nightFlagsRound = session.round;
+  session.nightKillerDoctorResolved = false;
+  session.nightDetectiveResolved = false;
+  session.nightSeerResolved = false;
+  session.nightPendingWin = null;
+  session.nightPendingReports = [];
+  session.nightPendingSummary = [];
+  session.nightEliminatedCount = 0;
 
   // Pre-mark any dead night roles immediately as SKIPPED (DAH MATI)
   for (const role of NIGHT_SEQUENCE) {
@@ -670,10 +699,496 @@ function computeSingleBotNightAction(session: GameSession, role: NightSequenceRo
   }
 }
 
-// Advances the sequential night turn tracker ONE step at a time:
-// - If current role is IN_PROGRESS and NOT owned by living human: run BOT action & mark COMPLETED
-// - If current role is already COMPLETED and more roles remain: move to next role & mark IN_PROGRESS
-// - If all 4 roles are COMPLETED: resolve night into MORNING_REPORT (or FINISHED)
+function getSessionLang(session: GameSession): LanguageCode {
+  const user = findUserById(session.ownerUserId);
+  return resolveLang(user?.settings.language);
+}
+
+function isRoleCurrentlyAlive(session: GameSession, role: NightSequenceRole): boolean {
+  return session.players.some((p) => p.role === role && p.alive);
+}
+
+function addArchiveEvent(
+  session: GameSession,
+  round: number,
+  phaseType: 'NIGHT' | 'MORNING' | 'VOTING' | 'GAME_END',
+  eventKey: string,
+  kind: ReportEventKind,
+  textMs: string,
+  textEn: string,
+  role?: RoleId,
+): void {
+  const phaseKey = phaseType === 'GAME_END' ? 'GAME_END' : `${phaseType}_${round}`;
+  const dedupeKey = `${phaseKey}:${eventKey}`;
+  if (session.reportEventKeys.has(dedupeKey)) return;
+  session.reportEventKeys.add(dedupeKey);
+
+  let section = session.reportArchive.find((s) => s.key === phaseKey);
+  if (!section) {
+    const titleMs =
+      phaseType === 'NIGHT'
+        ? `MALAM ${round}`
+        : phaseType === 'MORNING'
+        ? `PAGI ${round}`
+        : phaseType === 'VOTING'
+        ? `VOTING ${round}`
+        : 'KEPUTUSAN AKHIR';
+    const titleEn =
+      phaseType === 'NIGHT'
+        ? `NIGHT ${round}`
+        : phaseType === 'MORNING'
+        ? `MORNING ${round}`
+        : phaseType === 'VOTING'
+        ? `VOTING ${round}`
+        : 'FINAL RESULT';
+    section = { key: phaseKey, round, phaseType, titleMs, titleEn, events: [] };
+    session.reportArchive.push(section);
+  }
+
+  const event: GameReportEvent = {
+    id: crypto.randomUUID(),
+    phaseKey,
+    round,
+    phaseType,
+    role,
+    kind,
+    textMs,
+    textEn,
+  };
+  section.events.push(event);
+}
+
+function ensureBasicNightFlagsForRound(session: GameSession): void {
+  if (session.nightFlagsRound === session.round) return;
+  session.nightFlagsRound = session.round;
+  session.nightKillerDoctorResolved = false;
+  session.nightDetectiveResolved = false;
+  session.nightSeerResolved = false;
+  session.nightPendingWin = null;
+  session.nightPendingReports = [];
+  session.nightPendingSummary = [];
+  session.nightEliminatedCount = 0;
+}
+
+function resolveBasicKillerDoctorStep(session: GameSession): void {
+  ensureBasicNightFlagsForRound(session);
+  if (session.nightKillerDoctorResolved) return;
+  session.nightKillerDoctorResolved = true;
+
+  const lang = getSessionLang(session);
+  const actions = session.pendingNightActions;
+  const aliveStart = session.aliveRolesAtNightStart;
+  const pembunuh = aliveStart.has('PEMBUNUH')
+    ? session.players.find((p) => p.role === 'PEMBUNUH') ?? null
+    : null;
+  const doktor = aliveStart.has('DOKTOR')
+    ? session.players.find((p) => p.role === 'DOKTOR') ?? null
+    : null;
+
+  const attackTarget = pembunuh ? getById(session, actions.pembunuhTargetId) : null;
+  const saveTarget = doktor ? getById(session, actions.doktorTargetId) : null;
+  let attackWasSaved = false;
+
+  if (!pembunuh) {
+    const ms = 'Killer tidak bertindak malam ini kerana telah tersingkir.';
+    const en = 'Killer did not act tonight because Killer is already eliminated.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'PEMBUNUH',
+      displayLabel: 'KILLER',
+      malayName: 'Killer',
+      acted: false,
+      eliminatedBefore: true,
+      outcomeKind: 'ELIMINATED',
+      statusLabel: lang === 'en' ? 'Eliminated' : 'Tersingkir',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+  } else if (attackTarget && attackTarget.alive) {
+    const victimRole = roleLabel(attackTarget.role, lang);
+    if (saveTarget && saveTarget.id === attackTarget.id) {
+      attackWasSaved = true;
+      const ms = `Killer menyerang ${victimRole}, tetapi Doctor berjaya menyelamatkan ${victimRole}.`;
+      const en = `Killer attacked ${victimRole}, but Doctor saved ${victimRole}.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'PEMBUNUH',
+        displayLabel: 'KILLER',
+        malayName: 'Killer',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'SAVED',
+        statusLabel: lang === 'en' ? 'Saved by Doctor' : 'Diselamatkan Doctor',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      session.botMemory.savedBeforeIds.add(attackTarget.id);
+      adjustSuspicion(session, attackTarget.id, -1.6);
+      addArchiveEvent(session, session.round, 'NIGHT', 'killer_saved', 'SAVE', ms, en, 'PEMBUNUH');
+      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
+    } else {
+      // Immediate death — dead roles cannot act later this night!
+      attackTarget.alive = false;
+      attackTarget.eliminatedAtRound = session.round;
+      attackTarget.eliminatedReason = formatRoleReport(
+        lang,
+        'Dibunuh oleh Killer pada waktu malam',
+        'Killed by Killer at night',
+      );
+      session.nightEliminatedCount += 1;
+      const ms = `Killer telah membunuh ${victimRole}.`;
+      const en = `Killer killed ${victimRole}.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'PEMBUNUH',
+        displayLabel: 'KILLER',
+        malayName: 'Killer',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'ACTION',
+        statusLabel: lang === 'en' ? 'Killed' : 'Membunuh',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'killer_kill', 'KILL', ms, en, 'PEMBUNUH');
+      addHostMessage(session, 'HOST', 'HOST', text, 'danger');
+    }
+  } else {
+    const ms = 'Killer tidak melakukan serangan malam ini.';
+    const en = 'Killer did not attack anyone tonight.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'PEMBUNUH',
+      displayLabel: 'KILLER',
+      malayName: 'Killer',
+      acted: false,
+      eliminatedBefore: false,
+      outcomeKind: 'NO_ACTION',
+      statusLabel: lang === 'en' ? 'No Action' : 'Tiada Tindakan',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+  }
+
+  // Doctor report (role-vs-role only)
+  if (!doktor) {
+    const ms = 'Doctor tidak bertindak malam ini kerana telah tersingkir.';
+    const en = 'Doctor did not act tonight because Doctor is already eliminated.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'DOKTOR',
+      displayLabel: 'DOCTOR',
+      malayName: 'Doctor',
+      acted: false,
+      eliminatedBefore: true,
+      outcomeKind: 'ELIMINATED',
+      statusLabel: lang === 'en' ? 'Eliminated' : 'Tersingkir',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+  } else if (saveTarget) {
+    const savedRole = roleLabel(saveTarget.role, lang);
+    if (attackWasSaved) {
+      const ms = `Doctor telah menyelamatkan ${savedRole} daripada serangan Killer.`;
+      const en = `Doctor saved ${savedRole} from Killer's attack.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'DOKTOR',
+        displayLabel: 'DOCTOR',
+        malayName: 'Doctor',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'SAVED',
+        statusLabel: lang === 'en' ? 'Saved Target' : 'Berjaya Selamatkan',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
+    } else {
+      const ms = `Doctor telah melindungi ${savedRole} malam ini.`;
+      const en = `Doctor protected ${savedRole} tonight.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'DOKTOR',
+        displayLabel: 'DOCTOR',
+        malayName: 'Doctor',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'ACTION',
+        statusLabel: lang === 'en' ? 'Protected' : 'Melindungi',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'doctor_protect', 'SAVE', ms, en, 'DOKTOR');
+    }
+  } else {
+    const ms = 'Doctor tidak menyelamatkan sesiapa malam ini.';
+    const en = 'Doctor did not protect anyone tonight.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'DOKTOR',
+      displayLabel: 'DOCTOR',
+      malayName: 'Doctor',
+      acted: false,
+      eliminatedBefore: false,
+      outcomeKind: 'NO_ACTION',
+      statusLabel: lang === 'en' ? 'No Action' : 'Tiada Tindakan',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+  }
+}
+
+function resolveBasicDetectiveStep(session: GameSession): void {
+  if (session.nightDetectiveResolved) return;
+  session.nightDetectiveResolved = true;
+
+  const lang = getSessionLang(session);
+  const detektif = session.players.find((p) => p.role === 'DETEKTIF') ?? null;
+  const detAliveNow = Boolean(detektif && detektif.alive);
+  const shootTarget = detektif ? getById(session, session.pendingNightActions.detektifTargetId) : null;
+
+  if (!detektif || !detAliveNow) {
+    session.nightTurnStatuses.DETEKTIF = 'SKIPPED';
+    const ms = 'Detective tidak bertindak kerana telah tersingkir.';
+    const en = 'Detective could not act because Detective was already eliminated.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'DETEKTIF',
+      displayLabel: 'DETECTIVE',
+      malayName: 'Detective',
+      acted: false,
+      eliminatedBefore: true,
+      outcomeKind: 'ELIMINATED',
+      statusLabel: lang === 'en' ? 'Eliminated' : 'Tersingkir',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+    return;
+  }
+
+  if (shootTarget && shootTarget.id !== detektif.id && shootTarget.alive) {
+    const targetRole = roleLabel(shootTarget.role, lang);
+    shootTarget.alive = false;
+    shootTarget.eliminatedAtRound = session.round;
+    shootTarget.eliminatedReason = formatRoleReport(
+      lang,
+      'Ditembak oleh Detective',
+      'Shot by Detective',
+    );
+    session.nightEliminatedCount += 1;
+
+    if (shootTarget.role === 'PEMBUNUH') {
+      const ms = `Detective telah menembak Killer.`;
+      const en = `Detective shot Killer.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'DETEKTIF',
+        displayLabel: 'DETECTIVE',
+        malayName: 'Detective',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'SUCCESS',
+        statusLabel: lang === 'en' ? 'Direct Hit' : 'Tepat Sasaran',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'detective_shot_killer', 'SHOT', ms, en, 'DETEKTIF');
+      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
+    } else if (shootTarget.role === 'JOKER') {
+      const ms = `Detective telah menembak Joker — Joker menang secara individu!`;
+      const en = `Detective shot Joker — Joker wins individually!`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'DETEKTIF',
+        displayLabel: 'DETECTIVE',
+        malayName: 'Detective',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'FAILED',
+        statusLabel: lang === 'en' ? 'Shot Joker' : 'Menembak Joker',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'detective_shot_joker', 'SHOT', ms, en, 'DETEKTIF');
+      addHostMessage(session, 'HOST', 'HOST', text, 'violet');
+      session.nightPendingWin = {
+        winner: 'JOKER',
+        reasonMs: `Detective telah menembak Joker pada Malam ${session.round}.`,
+        reasonEn: `Detective shot Joker on Night ${session.round}.`,
+      };
+    } else {
+      const ms = `Detective telah menembak ${targetRole}.`;
+      const en = `Detective shot ${targetRole}.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'DETEKTIF',
+        displayLabel: 'DETECTIVE',
+        malayName: 'Detective',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'ACTION',
+        statusLabel: lang === 'en' ? 'Shot Target' : 'Menembak',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'detective_shot', 'SHOT', ms, en, 'DETEKTIF');
+      addHostMessage(session, 'HOST', 'HOST', text, 'danger');
+    }
+  } else {
+    const ms = 'Detective tidak melepaskan tembakan malam ini.';
+    const en = 'Detective did not fire a shot tonight.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'DETEKTIF',
+      displayLabel: 'DETECTIVE',
+      malayName: 'Detective',
+      acted: false,
+      eliminatedBefore: false,
+      outcomeKind: 'NO_ACTION',
+      statusLabel: lang === 'en' ? 'No Action' : 'Tiada Tindakan',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+  }
+}
+
+function resolveBasicSeerStep(session: GameSession): void {
+  if (session.nightSeerResolved) return;
+  session.nightSeerResolved = true;
+
+  const lang = getSessionLang(session);
+  const peramal = session.players.find((p) => p.role === 'PERAMAL') ?? null;
+  const seerAliveNow = Boolean(peramal && peramal.alive);
+  const actions = session.pendingNightActions;
+
+  if (!peramal || !seerAliveNow) {
+    session.nightTurnStatuses.PERAMAL = 'SKIPPED';
+    const ms = 'Seer tidak bertindak kerana telah tersingkir.';
+    const en = 'Seer could not act because Seer was already eliminated.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'PERAMAL',
+      displayLabel: 'SEER',
+      malayName: 'Seer',
+      acted: false,
+      eliminatedBefore: true,
+      outcomeKind: 'ELIMINATED',
+      statusLabel: lang === 'en' ? 'Eliminated' : 'Tersingkir',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+    return;
+  }
+
+  if (actions.peramalWantsPredict && actions.peramalTargetId) {
+    const guessed = getById(session, actions.peramalTargetId);
+    if (guessed && guessed.role === 'PEMBUNUH') {
+      if (!session.nightPendingWin && guessed.alive) {
+        guessed.alive = false;
+        guessed.eliminatedAtRound = session.round;
+        guessed.eliminatedReason = formatRoleReport(
+          lang,
+          'Disingkirkan oleh ramalan tepat Seer',
+          'Eliminated by Seer prediction',
+        );
+        session.nightEliminatedCount += 1;
+      }
+      const ms = 'Seer telah menyingkirkan Killer melalui ramalan tepat.';
+      const en = 'Seer eliminated Killer with a correct prediction.';
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'PERAMAL',
+        displayLabel: 'SEER',
+        malayName: 'Seer',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'SUCCESS',
+        statusLabel: lang === 'en' ? 'Correct Prediction' : 'Ramalan Tepat',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'seer_correct', 'PREDICT', ms, en, 'PERAMAL');
+      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
+    } else if (guessed) {
+      const targetRole = roleLabel(guessed.role, lang);
+      if (!session.nightPendingWin && peramal.alive) {
+        peramal.alive = false;
+        peramal.eliminatedAtRound = session.round;
+        peramal.eliminatedReason = formatRoleReport(
+          lang,
+          'Tersingkir akibat ramalan salah',
+          'Eliminated due to a wrong prediction',
+        );
+        session.nightEliminatedCount += 1;
+      }
+      const ms = `Ramalan Seer ke atas ${targetRole} salah — Seer telah tersingkir.`;
+      const en = `Seer's prediction on ${targetRole} was wrong — Seer was eliminated.`;
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'PERAMAL',
+        displayLabel: 'SEER',
+        malayName: 'Seer',
+        acted: true,
+        eliminatedBefore: false,
+        outcomeKind: 'FAILED',
+        statusLabel: lang === 'en' ? 'Wrong Prediction' : 'Ramalan Salah',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+      addArchiveEvent(session, session.round, 'NIGHT', 'seer_wrong', 'PREDICT', ms, en, 'PERAMAL');
+      addHostMessage(session, 'HOST', 'HOST', text, 'violet');
+    } else {
+      const ms = 'Seer tidak membuat ramalan malam ini.';
+      const en = 'Seer did not make a prediction tonight.';
+      const text = formatRoleReport(lang, ms, en);
+      session.nightPendingReports.push({
+        role: 'PERAMAL',
+        displayLabel: 'SEER',
+        malayName: 'Seer',
+        acted: false,
+        eliminatedBefore: false,
+        outcomeKind: 'NO_ACTION',
+        statusLabel: lang === 'en' ? 'No Action' : 'Tiada Tindakan',
+        summaryText: text,
+      });
+      session.nightPendingSummary.push(text);
+    }
+  } else {
+    const ms = 'Seer memilih untuk tidak membuat ramalan malam ini.';
+    const en = 'Seer chose not to predict tonight.';
+    const text = formatRoleReport(lang, ms, en);
+    session.nightPendingReports.push({
+      role: 'PERAMAL',
+      displayLabel: 'SEER',
+      malayName: 'Seer',
+      acted: false,
+      eliminatedBefore: false,
+      outcomeKind: 'SKIPPED',
+      statusLabel: lang === 'en' ? 'Skipped' : 'Tidak Meramal',
+      summaryText: text,
+    });
+    session.nightPendingSummary.push(text);
+    addArchiveEvent(session, session.round, 'NIGHT', 'seer_skip', 'SKIP', ms, en, 'PERAMAL');
+    addHostMessage(session, 'HOST', 'HOST', text, 'neutral');
+  }
+}
+
+function triggerImmediateBasicResolution(session: GameSession, completedRole: NightSequenceRole): void {
+  if (completedRole === 'PEMBUNUH' && !isRoleCurrentlyAlive(session, 'DOKTOR')) {
+    resolveBasicKillerDoctorStep(session);
+  } else if (completedRole === 'DOKTOR') {
+    resolveBasicKillerDoctorStep(session);
+  } else if (completedRole === 'DETEKTIF') {
+    resolveBasicDetectiveStep(session);
+  } else if (completedRole === 'PERAMAL') {
+    resolveBasicSeerStep(session);
+  }
+}
+
+// Advances the sequential night turn tracker ONE step at a time with immediate death interruption:
+// - If a player dies before their scheduled turn, they are immediately marked SKIPPED (dead) and cannot act.
+// - Unrelated living roles continue their scheduled actions normally.
 export function advanceNightTurnStep(session: GameSession): void {
   if (session.phase !== 'NIGHT_ACTION') return;
 
@@ -688,14 +1203,21 @@ export function advanceNightTurnStep(session: GameSession): void {
 
   const status = session.nightTurnStatuses[activeRole];
 
-  // Auto-skip if this night role is already dead (DAH MATI) — NEVER wait for a dead player!
-  if (!session.aliveRolesAtNightStart.has(activeRole)) {
+  // Live check: auto-skip if this night role is currently DEAD (including mid-night kills!)
+  if (!isRoleCurrentlyAlive(session, activeRole)) {
     session.nightTurnStatuses[activeRole] = 'SKIPPED';
     session.nightTransitionMessage = `${NIGHT_TURN_META[activeRole].displayLabel} — DAH MATI (SKIPPED)`;
-    // Advance immediately to next living role or Morning
+    if (activeRole === 'DOKTOR') resolveBasicKillerDoctorStep(session);
+    if (activeRole === 'DETEKTIF') resolveBasicDetectiveStep(session);
+    if (activeRole === 'PERAMAL') resolveBasicSeerStep(session);
+
     let nextIdx = session.nightStepIndex + 1;
-    while (nextIdx < NIGHT_SEQUENCE.length && !session.aliveRolesAtNightStart.has(NIGHT_SEQUENCE[nextIdx])) {
-      session.nightTurnStatuses[NIGHT_SEQUENCE[nextIdx]] = 'SKIPPED';
+    while (nextIdx < NIGHT_SEQUENCE.length && !isRoleCurrentlyAlive(session, NIGHT_SEQUENCE[nextIdx])) {
+      const deadRole = NIGHT_SEQUENCE[nextIdx];
+      session.nightTurnStatuses[deadRole] = 'SKIPPED';
+      if (deadRole === 'DOKTOR') resolveBasicKillerDoctorStep(session);
+      if (deadRole === 'DETEKTIF') resolveBasicDetectiveStep(session);
+      if (deadRole === 'PERAMAL') resolveBasicSeerStep(session);
       nextIdx += 1;
     }
     if (nextIdx >= NIGHT_SEQUENCE.length) {
@@ -707,7 +1229,7 @@ export function advanceNightTurnStep(session: GameSession): void {
     session.nightStepIndex = nextIdx;
     const nextRole = NIGHT_SEQUENCE[nextIdx];
     session.nightTurnStatuses[nextRole] = 'IN_PROGRESS';
-    session.nightTransitionMessage = `Giliran ${NIGHT_TURN_META[nextRole].displayLabel} (${NIGHT_TURN_META[nextRole].malayName}) bermula...`;
+    session.nightTransitionMessage = `Giliran ${NIGHT_TURN_META[nextRole].displayLabel} bermula...`;
     return;
   }
 
@@ -717,14 +1239,21 @@ export function advanceNightTurnStep(session: GameSession): void {
   }
 
   if (status !== 'COMPLETED' && status !== 'SKIPPED') {
+    const lang = getSessionLang(session);
     computeSingleBotNightAction(session, activeRole);
     session.nightTurnStatuses[activeRole] = 'COMPLETED';
-    session.nightTransitionMessage = `${NIGHT_TURN_META[activeRole].displayLabel} selesai bertindak.`;
+    triggerImmediateBasicResolution(session, activeRole);
+    session.nightTransitionMessage =
+      lang === 'en'
+        ? `${NIGHT_TURN_META[activeRole].displayLabel} finished acting.`
+        : `${NIGHT_TURN_META[activeRole].displayLabel} selesai bertindak.`;
     addHostMessage(
       session,
       'HOST',
       'HOST',
-      NIGHT_TURN_META[activeRole].completedNote,
+      lang === 'en'
+        ? `${NIGHT_TURN_META[activeRole].displayLabel} has completed their night action.`
+        : NIGHT_TURN_META[activeRole].completedNote,
       'neutral',
     );
     return;
@@ -734,14 +1263,21 @@ export function advanceNightTurnStep(session: GameSession): void {
   let nextIdx = session.nightStepIndex + 1;
   while (nextIdx < NIGHT_SEQUENCE.length) {
     const candidate = NIGHT_SEQUENCE[nextIdx];
-    if (!session.aliveRolesAtNightStart.has(candidate)) {
+    if (!isRoleCurrentlyAlive(session, candidate)) {
       session.nightTurnStatuses[candidate] = 'SKIPPED';
+      if (candidate === 'DOKTOR') resolveBasicKillerDoctorStep(session);
+      if (candidate === 'DETEKTIF') resolveBasicDetectiveStep(session);
+      if (candidate === 'PERAMAL') resolveBasicSeerStep(session);
       nextIdx += 1;
       continue;
     }
     session.nightStepIndex = nextIdx;
     session.nightTurnStatuses[candidate] = 'IN_PROGRESS';
-    session.nightTransitionMessage = `Giliran ${NIGHT_TURN_META[candidate].displayLabel} (${NIGHT_TURN_META[candidate].malayName}) bermula...`;
+    const lang = getSessionLang(session);
+    session.nightTransitionMessage =
+      lang === 'en'
+        ? `${NIGHT_TURN_META[candidate].displayLabel}'s turn has begun...`
+        : `Giliran ${NIGHT_TURN_META[candidate].displayLabel} bermula...`;
     return;
   }
 
@@ -751,14 +1287,69 @@ export function advanceNightTurnStep(session: GameSession): void {
   resolveNightPhase(session);
 }
 
+/**
+ * Centralized victory condition evaluator for Basic Mode.
+ * Always called AFTER all night/vote deaths have been resolved.
+ */
+export function evaluateBasicWinCondition(
+  session: GameSession,
+): { winner: 'GOOD' | 'EVIL' | 'JOKER'; reason: string } | null {
+  const lang = getSessionLang(session);
+  const living = getLiving(session);
+  const livingEvil = living.filter((p) => p.team === 'EVIL');
+
+  // 1. GOOD TEAM: wins when every living Evil player has been eliminated.
+  //    (Basic Mode has no Copier role; Joker does NOT need to be eliminated.)
+  if (livingEvil.length === 0) {
+    return {
+      winner: 'GOOD',
+      reason: formatRoleReport(
+        lang,
+        'Semua pemain Evil Team telah berjaya disingkirkan.',
+        'All Evil Team players have been eliminated.',
+      ),
+    };
+  }
+
+  // 2. EVIL TEAM: depends on living Evil count.
+  const totalAlive = living.length;
+  const evilRoles = livingEvil.map((p) => roleLabel(p.role, lang)).join(', ');
+  if (livingEvil.length === 2 && totalAlive <= 4) {
+    return {
+      winner: 'EVIL',
+      reason: formatRoleReport(
+        lang,
+        `Evil Team menang! Hanya tinggal ${totalAlive} pemain hidup termasuk 2 Evil Team (${evilRoles}).`,
+        `Evil Team wins! Only ${totalAlive} living players remain including 2 Evil Team (${evilRoles}).`,
+      ),
+    };
+  }
+  if (livingEvil.length === 1 && totalAlive <= 3) {
+    return {
+      winner: 'EVIL',
+      reason: formatRoleReport(
+        lang,
+        `Evil Team menang! Hanya tinggal ${totalAlive} pemain hidup termasuk 1 Evil Team (${evilRoles}).`,
+        `Evil Team wins! Only ${totalAlive} living players remain including 1 Evil Team (${evilRoles}).`,
+      ),
+    };
+  }
+
+  return null;
+}
+
 function finalizeGame(
   session: GameSession,
   winner: WinnerOutcome,
   reason: string,
+  reasonMs?: string,
+  reasonEn?: string,
 ): void {
   session.phase = 'FINISHED';
   session.winner = winner;
-  session.winnerReason = reason;
+  const lang = getSessionLang(session);
+  const localizedReason = reasonMs && reasonEn ? formatRoleReport(lang, reasonMs, reasonEn) : reason;
+  session.winnerReason = localizedReason;
   session.nightTransitionMessage = null;
 
   const human = getHuman(session);
@@ -767,26 +1358,49 @@ function finalizeGame(
     (winner === 'EVIL' && human.team === 'EVIL') ||
     (winner === 'JOKER' && human.team === 'NEUTRAL');
 
-  let winnerTitle = 'GOOD TEAM MENANG';
+  let winnerTitle = lang === 'en' ? 'GOOD TEAM WINS' : 'GOOD TEAM MENANG';
   let resultMessage = '';
   if (winner === 'GOOD') {
-    winnerTitle = 'GOOD TEAM MENANG';
-    resultMessage = userWon
-      ? 'Tahniah! Ketajaman pemerhatian anda berjaya menumpaskan Pembunuh dan menyelamatkan kampung.'
-      : 'Jangan berputus asa. Setiap malam adalah pengajaran — cuba strategi baharu pada pusingan seterusnya.';
+    winnerTitle = lang === 'en' ? 'GOOD TEAM WINS' : 'GOOD TEAM MENANG';
+    resultMessage = lang === 'en'
+      ? (userWon
+          ? 'Congratulations! Your sharp deduction eliminated the Killer and saved the village.'
+          : 'Do not give up. Every night teaches a lesson — try a new strategy next match.')
+      : (userWon
+          ? 'Tahniah! Ketajaman pemerhatian anda berjaya menumpaskan Killer dan menyelamatkan kampung.'
+          : 'Jangan berputus asa. Setiap malam adalah pengajaran — cuba strategi baharu pada pusingan seterusnya.');
   } else if (winner === 'EVIL') {
-    winnerTitle = 'EVIL TEAM MENANG';
-    resultMessage = userWon
-      ? 'Kemenangan bayangan! Anda berjaya mengelirukan seluruh kampung sehingga kegelapan menguasai malam.'
-      : 'Kegelapan menewaskan kampung kali ini. Perhatikan corak undian BOT dengan lebih teliti pada perlawanan akan datang.';
+    winnerTitle = lang === 'en' ? 'EVIL TEAM WINS' : 'EVIL TEAM MENANG';
+    resultMessage = lang === 'en'
+      ? (userWon
+          ? 'Shadow victory! You outwitted the entire village until darkness ruled the night.'
+          : 'Darkness overcame the village this time. Watch Voting patterns closely in your next match.')
+      : (userWon
+          ? 'Kemenangan bayangan! Anda berjaya mengelirukan seluruh kampung sehingga kegelapan menguasai malam.'
+          : 'Kegelapan menewaskan kampung kali ini. Perhatikan corak Voting dengan lebih teliti pada perlawanan akan datang.');
   } else {
-    winnerTitle = 'JOKER MENANG';
-    resultMessage = userWon
-      ? 'Muslihat yang sempurna! Anda berjaya memperdaya semua pihak dan meraih kemenangan tunggal.'
-      : 'Semua pasukan terpedaya oleh Joker! Berhati-hati dengan pemain yang kelihatan sengaja mengundang syak.';
+    winnerTitle = lang === 'en' ? 'JOKER WINS' : 'JOKER MENANG';
+    resultMessage = lang === 'en'
+      ? (userWon
+          ? 'Masterful deception! You fooled everyone and claimed a solo victory.'
+          : 'Everyone was fooled by Joker! Stay cautious of players who seem to invite suspicion.')
+      : (userWon
+          ? 'Muslihat yang sempurna! Anda berjaya memperdaya semua pihak dan meraih kemenangan tunggal.'
+          : 'Semua pasukan terpedaya oleh Joker! Berhati-hati dengan pemain yang kelihatan sengaja mengundang syak.');
   }
 
-  addHostMessage(session, 'HOST', 'SYSTEM', `${winnerTitle}. ${reason}`, 'gold');
+  const endMs = reasonMs ?? reason;
+  const endEn = reasonEn ?? reason;
+  addArchiveEvent(
+    session,
+    session.round,
+    'GAME_END',
+    'game_end',
+    'VICTORY',
+    `${winner === 'GOOD' ? 'Good Team' : winner === 'EVIL' ? 'Evil Team' : 'Joker'} menang! ${endMs}`,
+    `${winner === 'GOOD' ? 'Good Team' : winner === 'EVIL' ? 'Evil Team' : 'Joker'} wins! ${endEn}`,
+  );
+  addHostMessage(session, 'HOST', 'SYSTEM', `${winnerTitle}. ${localizedReason}`, 'gold');
 
   if (!session.recorded) {
     session.recorded = true;
@@ -799,7 +1413,7 @@ function finalizeGame(
       session.cachedResult = {
         winner,
         winnerTitle,
-        reason,
+        reason: localizedReason,
         userWon,
         starsEarned: saved.starsEarned,
         message: resultMessage,
@@ -814,6 +1428,7 @@ function generateBotMorningDialogue(session: GameSession, hadElimination: boolea
   const livingBots = getLiving(session).filter((p) => !p.isHuman);
   if (livingBots.length === 0) return;
 
+  const lang = getSessionLang(session);
   const lineCount = Math.min(livingBots.length, session.difficulty === 'HARD' ? 3 : 2);
   const speakers = secureShuffle(livingBots).slice(0, lineCount);
   const livingAll = getLiving(session);
@@ -829,31 +1444,55 @@ function generateBotMorningDialogue(session: GameSession, hadElimination: boolea
 
     let line: string;
     if (bot.role === 'JOKER' && crypto.randomInt(0, 100) < 60) {
-      line = pickRandom([
-        'Kenapa semua orang memandang saya? Cuba fikir betul-betul sebelum membuat keputusan.',
-        'Malam tadi sangat senyap... atau mungkin saya yang perlu disiasat dahulu?',
-        'Jangan percaya kata sesiapa di sini — termasuk saya.',
-      ]);
+      line = lang === 'en'
+        ? pickRandom([
+            'Why is everyone staring at me? Think carefully before making a decision.',
+            'Last night was eerily quiet... or should you investigate me first?',
+            'Do not trust anyone here — not even me.',
+          ])
+        : pickRandom([
+            'Kenapa semua orang memandang saya? Cuba fikir betul-betul sebelum membuat keputusan.',
+            'Malam tadi sangat senyap... atau mungkin saya yang perlu disiasat dahulu?',
+            'Jangan percaya kata sesiapa di sini — termasuk saya.',
+          ]);
     } else if (bot.role === 'PEMBUNUH' && crypto.randomInt(0, 100) < 55) {
       const deflectTargets = others.filter((o) => o.id !== bot.id);
       const target = deflectTargets.length > 0 ? pickRandom(deflectTargets) : suspect;
-      line = pickRandom([
-        `Saya perhatikan gerak-geri ${target.name} agak mencurigakan sejak semalam.`,
-        `Kalau kita salah langkah, kampung akan tumbang. Apa kata kita pantau ${target.name}?`,
-        'Tiada bukti kukuh lagi, tapi jangan mudah terpedaya dengan lakonan tenang.',
-      ]);
+      line = lang === 'en'
+        ? pickRandom([
+            `I noticed ${target.name} acting rather suspicious since last night.`,
+            `One wrong move and the village falls. Shall we watch ${target.name}?`,
+            'No solid proof yet, but do not be fooled by a calm act.',
+          ])
+        : pickRandom([
+            `Saya perhatikan gerak-geri ${target.name} agak mencurigakan sejak semalam.`,
+            `Kalau kita salah langkah, kampung akan tumbang. Apa kata kita pantau ${target.name}?`,
+            'Tiada bukti kukuh lagi, tapi jangan mudah terpedaya dengan lakonan tenang.',
+          ]);
     } else if (!hadElimination) {
-      line = pickRandom([
-        'Syukur tiada siapa gugur malam ini. Doktor mungkin berjaya membaca pergerakan Pembunuh.',
-        `Malam tadi selamat, namun ${suspect.name} kelihatan agak berbeza pagi ini.`,
-        'Kita masih punya peluang. Perhatikan siapa yang terlalu senyap.',
-      ]);
+      line = lang === 'en'
+        ? pickRandom([
+            'Thankfully no one fell last night. Doctor may have read Killer perfectly.',
+            `Last night was safe, yet ${suspect.name} feels a little different this morning.`,
+            'We still have a chance. Watch who stays too quiet.',
+          ])
+        : pickRandom([
+            'Syukur tiada siapa gugur malam ini. Doctor mungkin berjaya membaca pergerakan Killer.',
+            `Malam tadi selamat, namun ${suspect.name} kelihatan agak berbeza pagi ini.`,
+            'Kita masih punya peluang. Perhatikan siapa yang terlalu senyap.',
+          ]);
     } else {
-      line = pickRandom([
-        `Kehilangan ini mengejutkan. Saya mula mengesyaki ${suspect.name}.`,
-        `Siapa yang paling tenang selepas kejadian semalam? Fikiran saya terarah kepada ${suspect.name}.`,
-        'Kita mesti bertenang dan membaca corak tindakan setiap pemain dengan teliti.',
-      ]);
+      line = lang === 'en'
+        ? pickRandom([
+            `That loss is shocking. I am starting to suspect ${suspect.name}.`,
+            `Who stayed calmest after last night? My thoughts point to ${suspect.name}.`,
+            'Stay composed and study every move carefully.',
+          ])
+        : pickRandom([
+            `Kehilangan ini mengejutkan. Saya mula mengesyaki ${suspect.name}.`,
+            `Siapa yang paling tenang selepas kejadian semalam? Fikiran saya terarah kepada ${suspect.name}.`,
+            'Kita mesti bertenang dan membaca corak tindakan setiap pemain dengan teliti.',
+          ]);
     }
 
     addHostMessage(session, bot.name, 'BOT', line, 'neutral');
@@ -862,366 +1501,61 @@ function generateBotMorningDialogue(session: GameSession, hadElimination: boolea
 
 export function resolveNightPhase(session: GameSession): void {
   if (session.phase === 'FINISHED') return;
+  ensureBasicNightFlagsForRound(session);
 
-  const actions = session.pendingNightActions;
-  const aliveStart = session.aliveRolesAtNightStart;
-
-  const pembunuh = aliveStart.has('PEMBUNUH')
-    ? session.players.find((p) => p.role === 'PEMBUNUH') ?? null
-    : null;
-  const doktor = aliveStart.has('DOKTOR')
-    ? session.players.find((p) => p.role === 'DOKTOR') ?? null
-    : null;
-  const detektif = aliveStart.has('DETEKTIF')
-    ? session.players.find((p) => p.role === 'DETEKTIF') ?? null
-    : null;
-  const peramal = aliveStart.has('PERAMAL')
-    ? session.players.find((p) => p.role === 'PERAMAL') ?? null
-    : null;
-
-  const summary: string[] = [];
-  const reports: MorningRoleReportItem[] = [];
-  let eliminatedCount = 0;
+  const lang = getSessionLang(session);
+  // Idempotent step resolution: ensures both live step-by-step games AND direct unit tests resolve cleanly with zero duplicates!
+  resolveBasicKillerDoctorStep(session);
+  resolveBasicDetectiveStep(session);
+  resolveBasicSeerStep(session);
 
   addHostMessage(
     session,
     'HOST',
     'HOST',
-    `Pagi ${session.round} telah tiba. Berikut ialah laporan lengkap semua tindakan role malam tadi.`,
+    formatRoleReport(
+      lang,
+      `Pagi ${session.round} telah tiba. Berikut ialah laporan lengkap semua tindakan role malam tadi.`,
+      `Morning ${session.round} has arrived. Here is the complete role action report from last night.`,
+    ),
     'gold',
   );
 
-  // 1. PEMBUNUH REPORT
-  const attackTarget = pembunuh ? getById(session, actions.pembunuhTargetId) : null;
-  const saveTarget = doktor ? getById(session, actions.doktorTargetId) : null;
-  const attackWasSaved = Boolean(attackTarget && saveTarget && saveTarget.id === attackTarget.id);
-
-  if (!pembunuh) {
-    const text = 'Pembunuh tidak bertindak malam ini kerana telah tersingkir.';
-    reports.push({
-      role: 'PEMBUNUH',
-      displayLabel: 'KILLER',
-      malayName: 'Pembunuh',
-      acted: false,
-      eliminatedBefore: true,
-      outcomeKind: 'ELIMINATED',
-      statusLabel: 'Tersingkir',
-      summaryText: text,
-    });
-    summary.push(text);
-  } else if (attackTarget && attackTarget.alive) {
-    if (attackWasSaved) {
-      const text = `Pembunuh telah memilih ${attackTarget.name} sebagai mangsa, tetapi serangan berjaya dihalang oleh Doktor.`;
-      reports.push({
-        role: 'PEMBUNUH',
-        displayLabel: 'KILLER',
-        malayName: 'Pembunuh',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'SAVED',
-        statusLabel: 'Dihalang Doktor',
-        summaryText: text,
-      });
-      summary.push(text);
-      session.botMemory.savedBeforeIds.add(attackTarget.id);
-      adjustSuspicion(session, attackTarget.id, -1.6);
-      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
-    } else {
-      attackTarget.alive = false;
-      attackTarget.eliminatedAtRound = session.round;
-      attackTarget.eliminatedReason = 'Diserang pada waktu malam';
-      eliminatedCount += 1;
-      const text = `Pembunuh telah memilih ${attackTarget.name} sebagai mangsa. ${attackTarget.name} telah tersingkir.`;
-      reports.push({
-        role: 'PEMBUNUH',
-        displayLabel: 'KILLER',
-        malayName: 'Pembunuh',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'ACTION',
-        statusLabel: 'Menyerang',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'danger');
-      if (attackTarget.role === 'JOKER') {
-        session.myNightActionLog.push(`Malam ${session.round}: ${attackTarget.name} tersingkir akibat serangan.`);
-      }
-    }
-  } else {
-    const text = 'Pembunuh tidak melakukan sebarang tindakan malam ini.';
-    reports.push({
-      role: 'PEMBUNUH',
-      displayLabel: 'KILLER',
-      malayName: 'Pembunuh',
-      acted: false,
-      eliminatedBefore: false,
-      outcomeKind: 'NO_ACTION',
-      statusLabel: 'Tiada Tindakan',
-      summaryText: text,
-    });
-    summary.push(text);
-  }
-
-  // 2. DOKTOR REPORT
-  if (!doktor) {
-    const text = 'Doktor tidak bertindak malam ini kerana telah tersingkir.';
-    reports.push({
-      role: 'DOKTOR',
-      displayLabel: 'DOCTOR',
-      malayName: 'Doktor',
-      acted: false,
-      eliminatedBefore: true,
-      outcomeKind: 'ELIMINATED',
-      statusLabel: 'Tersingkir',
-      summaryText: text,
-    });
-    summary.push(text);
-  } else if (saveTarget) {
-    if (attackWasSaved) {
-      const text = `Doktor telah memilih ${saveTarget.name} untuk diselamatkan — penyelamatan berjaya!`;
-      reports.push({
-        role: 'DOKTOR',
-        displayLabel: 'DOCTOR',
-        malayName: 'Doktor',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'SAVED',
-        statusLabel: 'Berjaya Selamatkan',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
-    } else {
-      const text = `Doktor telah memilih ${saveTarget.name} untuk dilindungi malam ini.`;
-      reports.push({
-        role: 'DOKTOR',
-        displayLabel: 'DOCTOR',
-        malayName: 'Doktor',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'ACTION',
-        statusLabel: 'Melindungi',
-        summaryText: text,
-      });
-      summary.push(text);
-    }
-  } else {
-    const text = 'Doktor tidak menyelamatkan sesiapa malam ini.';
-    reports.push({
-      role: 'DOKTOR',
-      displayLabel: 'DOCTOR',
-      malayName: 'Doktor',
-      acted: false,
-      eliminatedBefore: false,
-      outcomeKind: 'NO_ACTION',
-      statusLabel: 'Tiada Tindakan',
-      summaryText: text,
-    });
-    summary.push(text);
-  }
-
-  // 3. DETEKTIF REPORT
-  const shootTarget = detektif ? getById(session, actions.detektifTargetId) : null;
-  let pendingWin: { winner: WinnerOutcome; reason: string } | null = null;
-
-  if (!detektif) {
-    const text = 'Detektif tidak bertindak malam ini kerana telah tersingkir.';
-    reports.push({
-      role: 'DETEKTIF',
-      displayLabel: 'DETECTIVE',
-      malayName: 'Detektif',
-      acted: false,
-      eliminatedBefore: true,
-      outcomeKind: 'ELIMINATED',
-      statusLabel: 'Tersingkir',
-      summaryText: text,
-    });
-    summary.push(text);
-  } else if (shootTarget && shootTarget.id !== detektif.id) {
-    if (shootTarget.role === 'PEMBUNUH') {
-      shootTarget.alive = false;
-      shootTarget.eliminatedAtRound = session.round;
-      shootTarget.eliminatedReason = 'Ditembak oleh Detektif';
-      const text = `Detektif telah memilih ${shootTarget.name} untuk ditembak — tembakan tepat mengenai Pembunuh!`;
-      reports.push({
-        role: 'DETEKTIF',
-        displayLabel: 'DETECTIVE',
-        malayName: 'Detektif',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'SUCCESS',
-        statusLabel: 'Tepat Sasaran',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
-      pendingWin = {
-        winner: 'GOOD',
-        reason: `Detektif berjaya menembak Pembunuh (${shootTarget.name}) pada malam ${session.round}.`,
-      };
-    } else if (shootTarget.role === 'JOKER') {
-      shootTarget.alive = false;
-      shootTarget.eliminatedAtRound = session.round;
-      shootTarget.eliminatedReason = 'Ditembak oleh Detektif';
-      const text = `Detektif telah memilih ${shootTarget.name} untuk ditembak — malangnya sasaran itu ialah Joker!`;
-      reports.push({
-        role: 'DETEKTIF',
-        displayLabel: 'DETECTIVE',
-        malayName: 'Detektif',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'FAILED',
-        statusLabel: 'Menembak Joker',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'violet');
-      pendingWin = {
-        winner: 'JOKER',
-        reason: `Detektif telah menembak Joker (${shootTarget.name}) pada malam ${session.round}.`,
-      };
-    } else {
-      const alreadyDown = !shootTarget.alive;
-      if (shootTarget.alive) {
-        shootTarget.alive = false;
-        shootTarget.eliminatedAtRound = session.round;
-        shootTarget.eliminatedReason = 'Ditembak oleh Detektif';
-        eliminatedCount += 1;
-      }
-      const text = alreadyDown
-        ? `Detektif telah memilih ${shootTarget.name} untuk ditembak malam tadi.`
-        : `Detektif telah memilih ${shootTarget.name} untuk ditembak. ${shootTarget.name} telah tersingkir.`;
-      reports.push({
-        role: 'DETEKTIF',
-        displayLabel: 'DETECTIVE',
-        malayName: 'Detektif',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'ACTION',
-        statusLabel: 'Menembak',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'danger');
-    }
-  } else {
-    const text = 'Detektif tidak membuat sebarang pilihan tembakan malam ini.';
-    reports.push({
-      role: 'DETEKTIF',
-      displayLabel: 'DETECTIVE',
-      malayName: 'Detektif',
-      acted: false,
-      eliminatedBefore: false,
-      outcomeKind: 'NO_ACTION',
-      statusLabel: 'Tiada Tindakan',
-      summaryText: text,
-    });
-    summary.push(text);
-  }
-
-  // 4. PERAMAL REPORT (always reported even when skipped or eliminated!)
-  if (!peramal) {
-    const text = 'Peramal tidak bertindak malam ini kerana telah tersingkir.';
-    reports.push({
-      role: 'PERAMAL',
-      displayLabel: 'SEER',
-      malayName: 'Peramal',
-      acted: false,
-      eliminatedBefore: true,
-      outcomeKind: 'ELIMINATED',
-      statusLabel: 'Tersingkir',
-      summaryText: text,
-    });
-    summary.push(text);
-  } else if (actions.peramalWantsPredict && actions.peramalTargetId) {
-    const guessed = getById(session, actions.peramalTargetId);
-    if (guessed && guessed.role === 'PEMBUNUH') {
-      if (!pendingWin) {
-        guessed.alive = false;
-        guessed.eliminatedAtRound = session.round;
-        guessed.eliminatedReason = 'Didedahkan oleh Peramal';
-        pendingWin = {
-          winner: 'GOOD',
-          reason: `Peramal berjaya meneka Pembunuh (${guessed.name}) dengan tepat pada malam ${session.round}.`,
-        };
-      }
-      const text = `Peramal telah membuat ramalan ke atas ${guessed.name} — ramalan BERJAYA membongkar Pembunuh!`;
-      reports.push({
-        role: 'PERAMAL',
-        displayLabel: 'SEER',
-        malayName: 'Peramal',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'SUCCESS',
-        statusLabel: 'Ramalan Berjaya',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'gold');
-    } else if (guessed) {
-      if (!pendingWin && peramal.alive) {
-        peramal.alive = false;
-        peramal.eliminatedAtRound = session.round;
-        peramal.eliminatedReason = 'Tersingkir kerana ramalan salah';
-        eliminatedCount += 1;
-      }
-      const text = `Peramal telah membuat ramalan ke atas ${guessed.name} — ramalan GAGAL dan Peramal telah tersingkir.`;
-      reports.push({
-        role: 'PERAMAL',
-        displayLabel: 'SEER',
-        malayName: 'Peramal',
-        acted: true,
-        eliminatedBefore: false,
-        outcomeKind: 'FAILED',
-        statusLabel: 'Ramalan Gagal',
-        summaryText: text,
-      });
-      summary.push(text);
-      addHostMessage(session, 'HOST', 'HOST', text, 'violet');
-    } else {
-      const text = 'Peramal tidak membuat sebarang ramalan malam ini.';
-      reports.push({
-        role: 'PERAMAL',
-        displayLabel: 'SEER',
-        malayName: 'Peramal',
-        acted: false,
-        eliminatedBefore: false,
-        outcomeKind: 'NO_ACTION',
-        statusLabel: 'Tiada Tindakan',
-        summaryText: text,
-      });
-      summary.push(text);
-    }
-  } else {
-    const text = 'Peramal memilih untuk tidak membuat ramalan malam ini.';
-    reports.push({
-      role: 'PERAMAL',
-      displayLabel: 'SEER',
-      malayName: 'Peramal',
-      acted: false,
-      eliminatedBefore: false,
-      outcomeKind: 'SKIPPED',
-      statusLabel: 'Tidak Meramal',
-      summaryText: text,
-    });
-    summary.push(text);
-    addHostMessage(session, 'HOST', 'HOST', text, 'neutral');
-  }
+  // Preserve exact canonical order: Killer, Doctor, Detective, Seer
+  const order: NightSequenceRole[] = ['PEMBUNUH', 'DOKTOR', 'DETEKTIF', 'PERAMAL'];
+  const reports: MorningRoleReportItem[] = order
+    .map((r) => session.nightPendingReports.find((item) => item.role === r))
+    .filter((item): item is MorningRoleReportItem => Boolean(item));
+  const summary: string[] = [...session.nightPendingSummary];
+  const eliminatedCount = session.nightEliminatedCount;
 
   // Always save the FULL 4-role report even if the game ends this night!
   session.lastMorningRoleReports = reports;
 
-  if (pendingWin) {
+  if (session.nightPendingWin) {
     session.lastMorningSummary = summary;
-    finalizeGame(session, pendingWin.winner, pendingWin.reason);
+    const { winner, reasonMs, reasonEn } = session.nightPendingWin;
+    finalizeGame(session, winner, formatRoleReport(lang, reasonMs, reasonEn), reasonMs, reasonEn);
     return;
   }
 
   if (eliminatedCount === 0) {
-    const noneLine = 'Tiada pemain tersingkir malam ini.';
+    const ms = 'Tiada pemain tersingkir malam ini.';
+    const en = 'No player was eliminated tonight.';
+    const noneLine = formatRoleReport(lang, ms, en);
     summary.push(noneLine);
+    addArchiveEvent(session, session.round, 'MORNING', 'morning_none', 'INFO', ms, en);
     addHostMessage(session, 'HOST', 'HOST', noneLine, 'gold');
+  } else {
+    addArchiveEvent(
+      session,
+      session.round,
+      'MORNING',
+      'morning_summary',
+      'INFO',
+      `${eliminatedCount} role telah tersingkir pada Malam ${session.round}.`,
+      `${eliminatedCount} role(s) eliminated on Night ${session.round}.`,
+    );
   }
 
   session.lastMorningSummary = summary;
@@ -1230,19 +1564,9 @@ export function resolveNightPhase(session: GameSession): void {
     adjustSuspicion(session, p.id, crypto.randomInt(-2, 6) / 10);
   }
 
-  if (!isPembunuhAlive(session)) {
-    finalizeGame(session, 'GOOD', 'Pembunuh telah berjaya disingkirkan dari kampung.');
-    return;
-  }
-
-  const aliveCount = getLiving(session).length;
-  if (aliveCount <= 3 && isPembunuhAlive(session)) {
-    const pName = session.players.find((p) => p.role === 'PEMBUNUH')?.name ?? 'Pembunuh';
-    finalizeGame(
-      session,
-      'EVIL',
-      `Hanya tinggal ${aliveCount} pemain yang masih hidup termasuk Pembunuh (${pName}).`,
-    );
+  const nightWin = evaluateBasicWinCondition(session);
+  if (nightWin) {
+    finalizeGame(session, nightWin.winner, nightWin.reason);
     return;
   }
 
@@ -1255,7 +1579,11 @@ export function resolveNightPhase(session: GameSession): void {
       session,
       'HOST',
       'HOST',
-      'Detektif masih hidup pagi ini — tiada undian dijalankan. Kampung bersiap menghadapi malam seterusnya.',
+      formatRoleReport(
+        lang,
+        'Detective masih hidup pagi ini — tiada Voting dijalankan. Kampung bersiap menghadapi malam seterusnya.',
+        'Detective is still alive this morning — no Voting is held. The village prepares for the next night.',
+      ),
       'neutral',
     );
   } else {
@@ -1263,7 +1591,11 @@ export function resolveNightPhase(session: GameSession): void {
       session,
       'HOST',
       'HOST',
-      'Detektif telah tiada! Semua pemain yang masih hidup wajib membuat keputusan melalui undian pagi ini.',
+      formatRoleReport(
+        lang,
+        'Detective telah tersingkir! Semua pemain hidup wajib membuat keputusan melalui Voting pagi ini.',
+        'Detective has been eliminated! All living players must vote this morning.',
+      ),
       'gold',
     );
   }
@@ -1276,8 +1608,24 @@ export function submitHumanNightAction(
   session: GameSession,
   action: { skip?: boolean; targetId?: string | null },
 ): { ok: boolean; error?: string } {
+  const lang = getSessionLang(session);
   if (session.phase !== 'NIGHT_ACTION') {
-    return { ok: false, error: 'Sekarang bukan fasa tindakan malam.' };
+    return {
+      ok: false,
+      error: formatRoleReport(lang, 'Sekarang bukan fasa tindakan malam.', 'It is not the night action phase.'),
+    };
+  }
+
+  const human = getHuman(session);
+  if (!human.alive) {
+    return {
+      ok: false,
+      error: formatRoleReport(
+        lang,
+        'Anda telah tersingkir dan tidak boleh melakukan tindakan malam.',
+        'You have been eliminated and cannot perform a night action.',
+      ),
+    };
   }
 
   const activeRole = getCurrentNightRole(session);
@@ -1287,55 +1635,121 @@ export function submitHumanNightAction(
     return { ok: true };
   }
 
-  const human = getHuman(session);
-
   if (human.role === 'PERAMAL') {
     if (action.skip) {
       session.pendingNightActions.peramalWantsPredict = false;
       session.pendingNightActions.peramalTargetId = null;
-      session.myNightActionLog.push(`Malam ${session.round}: Anda memilih untuk tidak meramal malam ini.`);
+      session.myNightActionLog.push(
+        formatRoleReport(
+          lang,
+          `Malam ${session.round}: Anda memilih untuk tidak meramal malam ini.`,
+          `Night ${session.round}: You chose not to predict tonight.`,
+        ),
+      );
     } else {
       const target = getById(session, action.targetId ?? null);
       if (!target || !target.alive || target.id === human.id) {
-        return { ok: false, error: 'Sila pilih seorang pemain hidup lain untuk diramal.' };
+        return {
+          ok: false,
+          error: formatRoleReport(
+            lang,
+            'Sila pilih seorang pemain hidup lain untuk diramal.',
+            'Please choose another living player to predict.',
+          ),
+        };
       }
       session.pendingNightActions.peramalWantsPredict = true;
       session.pendingNightActions.peramalTargetId = target.id;
-      session.myNightActionLog.push(`Malam ${session.round}: Anda meramal ${target.name} sebagai Pembunuh.`);
+      session.myNightActionLog.push(
+        formatRoleReport(
+          lang,
+          `Malam ${session.round}: Anda meramal sasaran sebagai Killer.`,
+          `Night ${session.round}: You predicted a target as Killer.`,
+        ),
+      );
     }
   } else {
     const target = getById(session, action.targetId ?? null);
     if (!target || !target.alive) {
-      return { ok: false, error: 'Sasaran tidak sah atau sudah tersingkir.' };
+      return {
+        ok: false,
+        error: formatRoleReport(
+          lang,
+          'Sasaran tidak sah atau sudah tersingkir.',
+          'Target is invalid or already eliminated.',
+        ),
+      };
     }
     if (human.role === 'PEMBUNUH') {
       if (target.id === human.id) {
-        return { ok: false, error: 'Pembunuh tidak boleh menyerang diri sendiri.' };
+        return {
+          ok: false,
+          error: formatRoleReport(
+            lang,
+            'Killer tidak boleh menyerang diri sendiri.',
+            'Killer cannot attack themselves.',
+          ),
+        };
       }
       session.pendingNightActions.pembunuhTargetId = target.id;
-      session.myNightActionLog.push(`Malam ${session.round}: Anda memilih untuk menyerang ${target.name}.`);
+      session.myNightActionLog.push(
+        formatRoleReport(
+          lang,
+          `Malam ${session.round}: Anda memilih sasaran untuk diserang.`,
+          `Night ${session.round}: You chose a target to attack.`,
+        ),
+      );
     } else if (human.role === 'DOKTOR') {
       session.pendingNightActions.doktorTargetId = target.id;
-      session.myNightActionLog.push(`Malam ${session.round}: Anda memilih untuk menyelamatkan ${target.name}.`);
+      session.myNightActionLog.push(
+        formatRoleReport(
+          lang,
+          `Malam ${session.round}: Anda memilih sasaran untuk diselamatkan.`,
+          `Night ${session.round}: You chose a target to save.`,
+        ),
+      );
     } else if (human.role === 'DETEKTIF') {
       if (target.id === human.id) {
-        return { ok: false, error: 'Detektif tidak boleh menembak diri sendiri.' };
+        return {
+          ok: false,
+          error: formatRoleReport(
+            lang,
+            'Detective tidak boleh menembak diri sendiri.',
+            'Detective cannot shoot themselves.',
+          ),
+        };
       }
       session.pendingNightActions.detektifTargetId = target.id;
-      session.myNightActionLog.push(`Malam ${session.round}: Anda memilih untuk menembak ${target.name}.`);
+      session.myNightActionLog.push(
+        formatRoleReport(
+          lang,
+          `Malam ${session.round}: Anda memilih sasaran untuk ditembak.`,
+          `Night ${session.round}: You chose a target to shoot.`,
+        ),
+      );
     }
   }
 
-  // Mark THIS role as COMPLETED so the UI displays the green checkmark before moving on!
+  // Mark THIS role as COMPLETED and immediately resolve any due step (mid-night deaths take effect right away!)
   session.humanNightActionDone = true;
   session.nightTurnStatuses[activeRole] = 'COMPLETED';
-  session.nightTransitionMessage = `${NIGHT_TURN_META[activeRole].displayLabel} selesai bertindak.`;
+  triggerImmediateBasicResolution(session, activeRole);
+  session.nightTransitionMessage =
+    lang === 'en'
+      ? `${NIGHT_TURN_META[activeRole].displayLabel} finished acting.`
+      : `${NIGHT_TURN_META[activeRole].displayLabel} selesai bertindak.`;
   addHostMessage(
     session,
     'HOST',
     'HOST',
     activeRole === 'PERAMAL' && action.skip
-      ? 'Peramal memilih untuk tidak membuat ramalan malam ini.'
+      ? formatRoleReport(
+          lang,
+          'Seer memilih untuk tidak membuat ramalan malam ini.',
+          'Seer chose not to predict tonight.',
+        )
+      : lang === 'en'
+      ? `${NIGHT_TURN_META[activeRole].displayLabel} has completed their night action.`
       : NIGHT_TURN_META[activeRole].completedNote,
     'neutral',
   );
@@ -1356,13 +1770,18 @@ export function advanceFromMorning(session: GameSession): void {
   session.voteOutcomeText = null;
   session.lastVoteEliminatedId = null;
 
+  const lang = getSessionLang(session);
   const human = getHuman(session);
   if (human.alive) {
     addHostMessage(
       session,
       'HOST',
       'HOST',
-      'Sesi undian bermula. Setiap pemain hidup mempunyai satu undi. Pilih seorang pemain yang paling mencurigakan.',
+      formatRoleReport(
+        lang,
+        'Sesi Voting bermula. Setiap pemain hidup mempunyai satu undi. Pilih pemain yang paling mencurigakan.',
+        'Voting has begun. Each living player gets one vote. Choose the most suspicious player.',
+      ),
       'gold',
     );
   } else {
@@ -1370,13 +1789,18 @@ export function advanceFromMorning(session: GameSession): void {
       session,
       'HOST',
       'HOST',
-      'Sesi undian bermula. Anda berada dalam mod penonton — lihat bagaimana pemain hidup membuat pilihan.',
+      formatRoleReport(
+        lang,
+        'Sesi Voting bermula. Anda berada dalam mod penonton.',
+        'Voting has begun. You are in spectator mode.',
+      ),
       'neutral',
     );
   }
 }
 
 function collectBotVotesAndResolve(session: GameSession): void {
+  const lang = getSessionLang(session);
   const living = getLiving(session);
   const diff = session.difficulty;
   const mem = session.botMemory;
@@ -1444,9 +1868,12 @@ function collectBotVotesAndResolve(session: GameSession): void {
   const topTargets = tallyList.filter((t) => t.count === highest && highest > 0);
 
   if (topTargets.length !== 1) {
-    session.voteOutcomeText = 'Undian seri! Proses pengundian dibatalkan dan tiada pemain tersingkir.';
+    const ms = 'Voting seri! Tiada pemain tersingkir.';
+    const en = 'Voting ended in a tie! No player was eliminated.';
+    session.voteOutcomeText = formatRoleReport(lang, ms, en);
     session.lastVoteEliminatedId = null;
     session.phase = 'VOTE_RESULT';
+    addArchiveEvent(session, session.round, 'VOTING', 'vote_tie', 'VOTE', ms, en);
     addHostMessage(session, 'HOST', 'HOST', session.voteOutcomeText, 'neutral');
     return;
   }
@@ -1457,62 +1884,45 @@ function collectBotVotesAndResolve(session: GameSession): void {
     return;
   }
 
+  const eliminatedRole = roleLabel(eliminated.role, lang);
   eliminated.alive = false;
   eliminated.eliminatedAtRound = session.round;
-  eliminated.eliminatedReason = 'Tersingkir melalui undian pagi';
+  eliminated.eliminatedReason = formatRoleReport(
+    lang,
+    'Tersingkir melalui Voting',
+    'Eliminated through Voting',
+  );
   session.lastVoteEliminatedId = eliminated.id;
 
   if (eliminated.role === 'JOKER') {
-    session.voteOutcomeText = `${eliminated.name} mendapat undian tertinggi (${highest} undi).`;
-    addHostMessage(
-      session,
-      'HOST',
-      'HOST',
-      `${eliminated.name} disingkirkan melalui undian... dan ternyata dia ialah Joker!`,
-      'violet',
-    );
+    const ms = `Voting menyingkirkan Joker (${highest} undi) — Joker menang secara individu!`;
+    const en = `Voting eliminated Joker (${highest} votes) — Joker wins individually!`;
+    session.voteOutcomeText = formatRoleReport(lang, ms, en);
+    addArchiveEvent(session, session.round, 'VOTING', 'vote_joker', 'VOTE', ms, en, 'JOKER');
+    addHostMessage(session, 'HOST', 'HOST', session.voteOutcomeText, 'violet');
     finalizeGame(
       session,
       'JOKER',
-      `Joker (${eliminated.name}) memperoleh undian tertinggi (${highest} undi) dan menang secara individu.`,
+      formatRoleReport(
+        lang,
+        `Joker memperoleh undian tertinggi (${highest} undi) dan menang secara individu.`,
+        `Joker received the highest votes (${highest} votes) and wins individually.`,
+      ),
+      `Joker memperoleh undian tertinggi (${highest} undi) dan menang secara individu.`,
+      `Joker received the highest votes (${highest} votes) and wins individually.`,
     );
     return;
   }
 
-  if (eliminated.role === 'PEMBUNUH') {
-    session.voteOutcomeText = `${eliminated.name} mendapat undian tertinggi (${highest} undi) dan telah disingkirkan.`;
-    addHostMessage(
-      session,
-      'HOST',
-      'HOST',
-      `Undian kampung tepat! ${eliminated.name} yang tersingkir ialah Pembunuh!`,
-      'gold',
-    );
-    finalizeGame(
-      session,
-      'GOOD',
-      `Kampung berjaya mengundi keluar Pembunuh (${eliminated.name}).`,
-    );
-    return;
-  }
+  const ms = `Voting menyingkirkan ${eliminatedRole} (${highest} undi).`;
+  const en = `Voting eliminated ${eliminatedRole} (${highest} votes).`;
+  session.voteOutcomeText = formatRoleReport(lang, ms, en);
+  addArchiveEvent(session, session.round, 'VOTING', 'vote_elim', 'VOTE', ms, en, eliminated.role);
+  addHostMessage(session, 'HOST', 'HOST', session.voteOutcomeText, 'danger');
 
-  session.voteOutcomeText = `${eliminated.name} mendapat undian tertinggi (${highest} undi) dan telah tersingkir.`;
-  addHostMessage(
-    session,
-    'HOST',
-    'HOST',
-    `${eliminated.name} telah tersingkir melalui undian (${highest} undi). Peranan sebenarnya kekal rahsia.`,
-    'danger',
-  );
-
-  const aliveCount = getLiving(session).length;
-  if (aliveCount <= 3 && isPembunuhAlive(session)) {
-    const pName = session.players.find((p) => p.role === 'PEMBUNUH')?.name ?? 'Pembunuh';
-    finalizeGame(
-      session,
-      'EVIL',
-      `Selepas undian, hanya tinggal ${aliveCount} pemain hidup termasuk Pembunuh (${pName}).`,
-    );
+  const voteWin = evaluateBasicWinCondition(session);
+  if (voteWin) {
+    finalizeGame(session, voteWin.winner, voteWin.reason);
     return;
   }
 
@@ -1523,15 +1933,26 @@ export function submitHumanVote(
   session: GameSession,
   targetId: string | null,
 ): { ok: boolean; error?: string } {
+  const lang = getSessionLang(session);
   if (session.phase !== 'VOTING') {
-    return { ok: false, error: 'Sekarang bukan fasa undian.' };
+    return {
+      ok: false,
+      error: formatRoleReport(lang, 'Sekarang bukan fasa Voting.', 'It is not the Voting phase.'),
+    };
   }
 
   const human = getHuman(session);
   if (human.alive) {
     const target = getById(session, targetId);
     if (!target || !target.alive || target.id === human.id) {
-      return { ok: false, error: 'Sila pilih seorang pemain hidup lain untuk diundi.' };
+      return {
+        ok: false,
+        error: formatRoleReport(
+          lang,
+          'Sila pilih seorang pemain hidup lain untuk diundi.',
+          'Please choose another living player to vote for.',
+        ),
+      };
     }
     session.votes[human.id] = target.id;
   }
@@ -1552,6 +1973,7 @@ function buildNightPrompt(session: GameSession): NightActionPrompt | null {
   if (session.nightTurnStatuses[activeRole] !== 'IN_PROGRESS') return null;
   if (!isHumanActiveForRole(session, activeRole)) return null;
 
+  const lang = getSessionLang(session);
   const human = getHuman(session);
   const living = getLiving(session);
 
@@ -1559,8 +1981,10 @@ function buildNightPrompt(session: GameSession): NightActionPrompt | null {
     return {
       active: true,
       role: 'PEMBUNUH',
-      title: 'Giliran Killer (Pembunuh)',
-      instruction: 'Pilih seorang pemain yang masih hidup untuk diserang malam ini.',
+      title: lang === 'en' ? "Killer's Turn" : 'Giliran Killer',
+      instruction: lang === 'en'
+        ? 'Choose one living player to attack tonight.'
+        : 'Pilih seorang pemain yang masih hidup untuk diserang malam ini.',
       canSkip: false,
       validTargets: living.filter((p) => p.id !== human.id).map((p) => ({ id: p.id, name: p.name })),
     };
@@ -1569,8 +1993,10 @@ function buildNightPrompt(session: GameSession): NightActionPrompt | null {
     return {
       active: true,
       role: 'DOKTOR',
-      title: 'Giliran Doctor (Doktor)',
-      instruction: 'Pilih seorang pemain hidup (boleh termasuk diri sendiri) untuk diselamatkan malam ini.',
+      title: lang === 'en' ? "Doctor's Turn" : 'Giliran Doctor',
+      instruction: lang === 'en'
+        ? 'Choose one living player (including yourself) to save tonight.'
+        : 'Pilih seorang pemain hidup (termasuk diri sendiri) untuk diselamatkan malam ini.',
       canSkip: false,
       validTargets: living.map((p) => ({ id: p.id, name: p.name })),
     };
@@ -1579,8 +2005,10 @@ function buildNightPrompt(session: GameSession): NightActionPrompt | null {
     return {
       active: true,
       role: 'DETEKTIF',
-      title: 'Giliran Detective (Detektif)',
-      instruction: 'Pilih seorang suspek untuk ditembak. Jika tepat mengenai Pembunuh, Good Team terus menang.',
+      title: lang === 'en' ? "Detective's Turn" : 'Giliran Detective',
+      instruction: lang === 'en'
+        ? 'Choose one suspect to shoot. If you hit Killer, Good Team wins.'
+        : 'Pilih seorang suspek untuk ditembak. Jika tepat mengenai Killer, Good Team menang.',
       canSkip: false,
       validTargets: living.filter((p) => p.id !== human.id).map((p) => ({ id: p.id, name: p.name })),
     };
@@ -1588,8 +2016,10 @@ function buildNightPrompt(session: GameSession): NightActionPrompt | null {
   return {
     active: true,
     role: 'PERAMAL',
-    title: 'Giliran Seer (Peramal)',
-    instruction: 'Adakah anda ingin membuat ramalan malam ini? Jika tepat mengenai Pembunuh, Good Team menang; jika salah, anda tersingkir.',
+    title: lang === 'en' ? "Seer's Turn" : 'Giliran Seer',
+    instruction: lang === 'en'
+      ? 'Would you like to predict Killer tonight? If correct, Killer is eliminated; if wrong, you are eliminated.'
+      : 'Adakah anda ingin membuat ramalan malam ini? Jika tepat mengenai Killer, Killer tersingkir; jika salah, anda tersingkir.',
     canSkip: true,
     requiresConfirmToggle: true,
     validTargets: living.filter((p) => p.id !== human.id).map((p) => ({ id: p.id, name: p.name })),
@@ -1597,12 +2027,16 @@ function buildNightPrompt(session: GameSession): NightActionPrompt | null {
 }
 
 function buildNightTurns(session: GameSession): NightTurnItem[] {
+  const lang = getSessionLang(session);
   const human = getHuman(session);
   const activeRole = getCurrentNightRole(session);
   return NIGHT_SEQUENCE.map((role) => {
     const meta = NIGHT_TURN_META[role];
-    const isDead = !session.aliveRolesAtNightStart.has(role);
-    const status: NightTurnStatus = isDead ? 'SKIPPED' : session.nightTurnStatuses[role];
+    const currentStatus = session.nightTurnStatuses[role];
+    const isDead =
+      currentStatus === 'SKIPPED' ||
+      (!isRoleCurrentlyAlive(session, role) && currentStatus !== 'COMPLETED');
+    const status: NightTurnStatus = isDead ? 'SKIPPED' : currentStatus;
     const isMyTurn =
       session.phase === 'NIGHT_ACTION' &&
       !isDead &&
@@ -1611,7 +2045,7 @@ function buildNightTurns(session: GameSession): NightTurnItem[] {
       human.alive &&
       human.role === role;
     const statusLabel = isDead
-      ? 'DAH MATI (SKIPPED)'
+      ? (lang === 'en' ? 'DEAD (SKIPPED)' : 'DAH MATI (SKIPPED)')
       : status === 'COMPLETED'
       ? 'COMPLETED'
       : status === 'IN_PROGRESS'
@@ -1620,11 +2054,17 @@ function buildNightTurns(session: GameSession): NightTurnItem[] {
     return {
       role,
       displayLabel: meta.displayLabel,
-      malayName: meta.malayName,
+      malayName: roleLabel(role, lang),
       status,
       dead: isDead,
       statusLabel,
-      instruction: isDead ? `${meta.malayName} telah mati — giliran dilangkau secara automatik.` : meta.hostInstruction,
+      instruction: isDead
+        ? formatRoleReport(
+            lang,
+            `${meta.displayLabel} telah mati — giliran dilangkau secara automatik.`,
+            `${meta.displayLabel} is dead — turn automatically skipped.`,
+          )
+        : meta.hostInstruction,
       isMyTurn,
       wasCompletedAtRound: status === 'COMPLETED' ? session.round : null,
     };
@@ -1671,6 +2111,12 @@ export function projectClientGameState(session: GameSession): ClientGameState {
   });
 
   const detAlive = isDetektifAlive(session);
+  const currentNightKey = session.phase === 'NIGHT_ACTION' ? `NIGHT_${session.round}` : null;
+  const visibleArchive: GameReportSection[] = finished
+    ? session.reportArchive
+    : currentNightKey
+    ? session.reportArchive.filter((s) => s.key === currentNightKey)
+    : [];
 
   return {
     id: session.id,
@@ -1713,6 +2159,9 @@ export function projectClientGameState(session: GameSession): ClientGameState {
     voteTally: session.lastVoteTally,
     voteOutcomeText: session.voteOutcomeText,
     lastVoteEliminatedId: session.lastVoteEliminatedId,
+    reportArchive: visibleArchive,
+    reportArchiveLocked: !finished,
+    currentNightReportKey: currentNightKey,
     result: finished ? session.cachedResult : null,
     createdAt: session.createdAt,
   };

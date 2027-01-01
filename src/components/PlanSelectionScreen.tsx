@@ -1,15 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Crown, Lock, Shield } from 'lucide-react';
 import { STAR_PLAN_BENEFITS, STAR_PLAN_PRICE_LABEL } from '../shared/economy.ts';
-import type { PublicUserProfile } from '../shared/types.ts';
+import type { LanguageCode, PublicUserProfile } from '../shared/types.ts';
+import { resolveLang } from '../shared/i18n.ts';
 import { api } from '../utils/api.ts';
 
 interface PlanSelectionScreenProps {
   user: PublicUserProfile;
+  lang?: LanguageCode;
   onComplete: (updatedUser: PublicUserProfile, message?: string) => void;
 }
 
-export function PlanSelectionScreen({ user, onComplete }: PlanSelectionScreenProps) {
+export function PlanSelectionScreen({ user, lang: langProp, onComplete }: PlanSelectionScreenProps) {
+  const lang = resolveLang(langProp ?? user.settings.language);
+  const isEn = lang === 'en';
   const [showCodeBox, setShowCodeBox] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,16 +52,18 @@ export function PlanSelectionScreen({ user, onComplete }: PlanSelectionScreenPro
     <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-4xl flex-col justify-center px-4 py-10">
       <div className="mb-8 text-center">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--accent-primary)]">
-          Selamat Datang, {user.username}
+          {isEn ? `Welcome, ${user.username}` : `Selamat Datang, ${user.username}`}
         </p>
         <h1
           className="font-display mt-2 text-3xl font-bold text-[var(--text-primary)] sm:text-4xl"
           style={{ textWrap: 'balance' }}
         >
-          Pilih Pelan Akaun Anda
+          {isEn ? 'Choose Your Account Plan' : 'Pilih Pelan Akaun Anda'}
         </h1>
         <p className="mx-auto mt-2 max-w-xl text-sm text-[var(--text-secondary)]">
-          Tetapkan pelan permulaan sebelum masuk ke kampung. Anda tetap boleh menaik taraf ke Pelan Star pada bila-bila masa dari Profil atau Menu Utama.
+          {isEn
+            ? 'Choose your starting plan before entering the village. You can upgrade to the Star Plan anytime from Profile or Main Menu.'
+            : 'Tetapkan pelan permulaan sebelum masuk ke kampung. Anda tetap boleh menaik taraf ke Pelan Star pada bila-bila masa dari Profil atau Main Menu.'}
         </p>
       </div>
 
@@ -97,7 +103,7 @@ export function PlanSelectionScreen({ user, onComplete }: PlanSelectionScreenPro
             onClick={handleChooseFree}
             className="mt-7 min-h-[44px] w-full cursor-pointer rounded-md border border-[var(--border-strong)] bg-white/5 px-4 text-xs font-semibold uppercase tracking-[0.15em] text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/15 disabled:opacity-50"
           >
-            Teruskan dengan Pelan Percuma
+            {isEn ? 'Continue with Free Plan' : 'Teruskan dengan Pelan Percuma'}
           </button>
         </article>
 

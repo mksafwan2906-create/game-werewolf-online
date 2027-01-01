@@ -7,18 +7,24 @@ import type {
   ServerInfoResponse,
 } from './shared/onlineTypes.ts';
 import type {
+  AdvancedRoleId,
   ClientGameState,
   DifficultyId,
+  GameModeType,
+  LanguageCode,
   PublicUserProfile,
   UserSettings,
 } from './shared/types.ts';
+import { getStrings, resolveLang } from './shared/i18n.ts';
 import { api, setAuthToken } from './utils/api.ts';
 import { soundEngine } from './utils/audio.ts';
 import { onlineWs } from './utils/onlineWs.ts';
 import { setServerBaseUrl } from './utils/serverConfig.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
+import { LanguageSelectionScreen } from './components/LanguageSelectionScreen.tsx';
 import { LoadingScreen } from './components/LoadingScreen.tsx';
 import { TutorialModal } from './components/TutorialModal.tsx';
+import { GuidebookBooksModal, type GuidebookId } from './components/GuidebookBooksModal.tsx';
 import {
   GameSetup,
   MainMenu,
@@ -27,6 +33,7 @@ import {
   RoleSelection,
   SettingsScreen,
 } from './components/MetaScreens.tsx';
+import { AdvancedGameSetup } from './components/AdvancedGameSetup.tsx';
 import { PlanSelectionScreen } from './components/PlanSelectionScreen.tsx';
 import { StarPlanModal } from './components/StarPlanModal.tsx';
 import { TasksScreen } from './components/TasksScreen.tsx';
@@ -41,12 +48,14 @@ import { OnlineGameScreen } from './components/OnlineGameScreen.tsx';
 
 type AppScreen =
   | 'AUTH'
+  | 'LANGUAGE_SELECT'
   | 'LOADING'
   | 'PLAN_SELECT'
   | 'MAIN_MENU'
   | 'MODE_SELECT'
   | 'ROLE_SELECT'
   | 'GAME_SETUP'
+  | 'ADVANCED_GAME_SETUP'
   | 'GAME_LOADING'
   | 'GAMEPLAY'
   | 'ONLINE_LOBBY'
@@ -65,12 +74,20 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('AUTH');
   const [user, setUser] = useState<PublicUserProfile | null>(null);
   const [game, setGame] = useState<ClientGameState | null>(null);
-  const lastConfigRef = useRef<{ totalPlayers: number; difficulty: DifficultyId }>({
+  const lastConfigRef = useRef<{
+    mode: GameModeType;
+    totalPlayers: number;
+    difficulty: DifficultyId;
+    selectedAdvancedRoles: AdvancedRoleId[];
+  }>({
+    mode: 'BASIC',
     totalPlayers: 6,
     difficulty: 'NORMAL',
+    selectedAdvancedRoles: [],
   });
 
   const [gameBusy, setGameBusy] = useState(false);
+  const [langSaving, setLangSaving] = useState(false);
   const [gameError, setGameError] = useState<string | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
   const [gameLoadStatus, setGameLoadStatus] = useState('MENYEDIAKAN PERMAINAN...');
@@ -79,10 +96,13 @@ export default function App() {
   const activeGameIdRef = useRef<string | null>(null);
   activeGameIdRef.current = game?.id ?? null;
 
+  const lang: LanguageCode = resolveLang(user?.settings.language);
+  const s = getStrings(lang);
+
   // Overlays for Intro Tutorial, In-Game Guidebook, Pelan Star & pemberitahuan
   const [showIntroTutorial, setShowIntroTutorial] = useState(false);
   const [pendingModeAfterTutorial, setPendingModeAfterTutorial] = useState(false);
-  const [showGuidebook, setShowGuidebook] = useState(false);
+  const [activeBook, setActiveBook] = useState<GuidebookId | null>(null);
   const [starPlanOpen, setStarPlanOpen] = useState(false);
   const [globalNotice, setGlobalNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -285,11 +305,45 @@ export default function App() {
   const handleAuthenticated = useCallback((authenticatedUser: PublicUserProfile) => {
     setUser(authenticatedUser);
     soundEngine.applySettings(authenticatedUser.settings);
-    setScreen('LOADING');
+    if (!authenticatedUser.settings.language) {
+      setScreen('LANGUAGE_SELECT');
+    } else {
+      setScreen('LOADING');
+    }
   }, []);
 
+  const handleSelectInitialLanguage = useCallback(async (chosen: LanguageCode) => {
+    setLangSaving(true);
+    try {
+      const updated = await api.updateSettings({ language: chosen });
+      if (!updated.settings.language) {
+        throw new Error(
+          chosen === 'en'
+            ? 'Could not save language preference. Please try again.'
+            : 'Pilihan bahasa tidak dapat disimpan. Sila cuba lagi.',
+        );
+      }
+      setUser(updated);
+      soundEngine.applySettings(updated.settings);
+      setScreen('LOADING');
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : chosen === 'en'
+          ? 'Could not save language preference.'
+          : 'Gagal menyimpan pilihan bahasa.',
+        'err',
+      );
+    } finally {
+      setLangSaving(false);
+    }
+  }, [showNotice]);
+
   const handleLoadingComplete = useCallback(() => {
-    if (user && !user.planSelected) {
+    if (user && !user.settings.language) {
+      setScreen('LANGUAGE_SELECT');
+    } else if (user && !user.planSelected) {
       setScreen('PLAN_SELECT');
     } else {
       setScreen('MAIN_MENU');
@@ -305,7 +359,7 @@ export default function App() {
     setGameError(null);
     setScreen('GAMEPLAY');
     if (user && !user.hasSeenGuidebook) {
-      setShowGuidebook(true);
+      setActiveBook('ROLES');
     }
   }, [user]);
 
@@ -335,8 +389,8 @@ export default function App() {
     }
   };
 
-  const handleFinishGuidebook = async () => {
-    setShowGuidebook(false);
+  const handleCloseBooks = async () => {
+    setActiveBook(null);
     if (user && !user.hasSeenGuidebook) {
       try {
         const updated = await api.markTutorialSeen('guidebook');
@@ -348,28 +402,89 @@ export default function App() {
   };
 
   const handleCreateGame = async (totalPlayers: number, difficulty: DifficultyId) => {
-    lastConfigRef.current = { totalPlayers, difficulty };
+    lastConfigRef.current = { mode: 'BASIC', totalPlayers, difficulty, selectedAdvancedRoles: [] };
     soundEngine.unlockAndStartMusic();
     setSetupError(null);
     setGameBusy(true);
     pendingGameReadyRef.current = null;
     gameLoadDoneRef.current = false;
-    setGameLoadStatus('MENYEDIAKAN PERMAINAN...');
+    setGameLoadStatus(lang === 'en' ? 'PREPARING MATCH...' : 'MENYEDIAKAN PERMAINAN...');
     setScreen('GAME_LOADING');
 
     try {
-      setGameLoadStatus('MENYEDIAKAN PEMAIN DAN BOT...');
+      setGameLoadStatus(lang === 'en' ? 'SETTING UP PLAYERS AND BOTS...' : 'MENYEDIAKAN PEMAIN DAN BOT...');
       const created = await api.createGame(totalPlayers, difficulty);
-      setGameLoadStatus('MENGAGIHKAN ROLE SECARA RAHSIA...');
+      setGameLoadStatus(lang === 'en' ? 'ASSIGNING ROLES SECRETLY...' : 'MENGAGIHKAN ROLE SECARA RAHSIA...');
       if (!created.rolesVerified) {
-        throw new Error('Pengesahan pembahagian peranan gagal. Sila cuba lagi.');
+        throw new Error(
+          lang === 'en'
+            ? 'Role verification failed. Please try again.'
+            : 'Pengesahan pembahagian role gagal. Sila cuba lagi.',
+        );
       }
       pendingGameReadyRef.current = created;
-      setGameLoadStatus('MENGESAHKAN SEMUA PERANAN...');
+      setGameLoadStatus(lang === 'en' ? 'VERIFYING ALL ROLES...' : 'MENGESAHKAN SEMUA ROLE...');
       enterGameplayIfReady();
     } catch (err) {
-      setSetupError(err instanceof Error ? err.message : 'Gagal memulakan permainan.');
+      setSetupError(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+          ? 'Failed to start match.'
+          : 'Gagal memulakan permainan.',
+      );
       setScreen('GAME_SETUP');
+    } finally {
+      setGameBusy(false);
+    }
+  };
+
+  const handleCreateAdvancedGame = async (
+    totalPlayers: number,
+    difficulty: DifficultyId,
+    selectedAdvancedRoles: AdvancedRoleId[],
+  ) => {
+    lastConfigRef.current = {
+      mode: 'ADVANCED',
+      totalPlayers,
+      difficulty,
+      selectedAdvancedRoles,
+    };
+    soundEngine.unlockAndStartMusic();
+    setSetupError(null);
+    setGameBusy(true);
+    pendingGameReadyRef.current = null;
+    gameLoadDoneRef.current = false;
+    setGameLoadStatus(lang === 'en' ? 'PREPARING ADVANCED MODE...' : 'MENYEDIAKAN ADVANCED MODE...');
+    setScreen('GAME_LOADING');
+
+    try {
+      setGameLoadStatus(lang === 'en' ? 'SETTING UP PLAYERS AND BOTS...' : 'MENYEDIAKAN PEMAIN DAN BOT...');
+      const created = await api.createAdvancedGame(
+        totalPlayers,
+        difficulty,
+        selectedAdvancedRoles,
+      );
+      setGameLoadStatus(lang === 'en' ? 'ASSIGNING ROLES EVENLY...' : 'MENGAGIHKAN ROLE SECARA SAMA RATA...');
+      if (!created.rolesVerified) {
+        throw new Error(
+          lang === 'en'
+            ? 'Role verification failed. Please try again.'
+            : 'Pengesahan pembahagian role gagal. Sila cuba lagi.',
+        );
+      }
+      pendingGameReadyRef.current = created;
+      setGameLoadStatus(lang === 'en' ? 'VERIFYING ALL ROLES...' : 'MENGESAHKAN SEMUA ROLE...');
+      enterGameplayIfReady();
+    } catch (err) {
+      setSetupError(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+          ? 'Failed to start Advanced Mode.'
+          : 'Gagal memulakan Advanced Mode.',
+      );
+      setScreen('ADVANCED_GAME_SETUP');
     } finally {
       setGameBusy(false);
     }
@@ -423,7 +538,7 @@ export default function App() {
     activeGameIdRef.current = null;
     setGame(null);
     setGameError(null);
-    setShowGuidebook(false);
+    setActiveBook(null);
     setScreen('MAIN_MENU');
     if (activeId) {
       await api.abandonGame(activeId).catch(() => {});
@@ -437,8 +552,12 @@ export default function App() {
   };
 
   const handlePlayAgain = () => {
-    const { totalPlayers, difficulty } = lastConfigRef.current;
-    handleCreateGame(totalPlayers, difficulty);
+    const { mode, totalPlayers, difficulty, selectedAdvancedRoles } = lastConfigRef.current;
+    if (mode === 'ADVANCED') {
+      handleCreateAdvancedGame(totalPlayers, difficulty, selectedAdvancedRoles);
+    } else {
+      handleCreateGame(totalPlayers, difficulty);
+    }
   };
 
   const handleUpdateSettings = async (partial: Partial<UserSettings>) => {
@@ -476,23 +595,34 @@ export default function App() {
     setStarPlanOpen(false);
     setGlobalNotice(null);
     setShowIntroTutorial(false);
-    setShowGuidebook(false);
+    setActiveBook(null);
     setPendingModeAfterTutorial(false);
     setScreen('AUTH');
   };
 
   if (!user || screen === 'AUTH') {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+    return <AuthScreen onAuthenticated={handleAuthenticated} lang={lang} />;
+  }
+
+  if (screen === 'LANGUAGE_SELECT') {
+    return (
+      <LanguageSelectionScreen
+        initialLanguage={user.settings.language ?? null}
+        saving={langSaving}
+        onSelect={handleSelectInitialLanguage}
+      />
+    );
   }
 
   if (screen === 'LOADING') {
-    return <LoadingScreen mode="boot" onComplete={handleLoadingComplete} />;
+    return <LoadingScreen mode="boot" lang={lang} onComplete={handleLoadingComplete} />;
   }
 
   if (screen === 'GAME_LOADING') {
     return (
       <LoadingScreen
         mode="game"
+        lang={lang}
         statusText={gameLoadStatus}
         onComplete={handleGameLoadingComplete}
       />
@@ -505,6 +635,7 @@ export default function App() {
         <div className="pointer-events-none fixed inset-0 bg-gradient-to-b from-black/80 via-[#09090e]/90 to-black/95" />
         <PlanSelectionScreen
           user={user}
+          lang={lang}
           onComplete={(updatedUser, message) => {
             setUser(updatedUser);
             setScreen('MAIN_MENU');
@@ -520,6 +651,7 @@ export default function App() {
       {screen === 'MAIN_MENU' && (
         <MainMenu
           user={user}
+          lang={lang}
           onPlay={handlePlay}
           onOpenShop={() => setScreen('SHOP')}
           onOpenLuckyWheel={() => setScreen('LUCKY_WHEEL')}
@@ -530,6 +662,7 @@ export default function App() {
           onOpenOptions={() => setScreen('OPTIONS')}
           onOpenSettings={() => setScreen('SETTINGS')}
           onOpenStarPlan={() => setStarPlanOpen(true)}
+          onOpenBook={(book) => setActiveBook(book)}
         />
       )}
 
@@ -537,6 +670,7 @@ export default function App() {
         <ModeSelection
           theme={user.settings.theme}
           plan={user.plan}
+          lang={lang}
           onBack={() => setScreen('MAIN_MENU')}
           onSelectOffline={() => setScreen('ROLE_SELECT')}
           onSelectOnline={() => {
@@ -617,6 +751,7 @@ export default function App() {
               setScreen('ONLINE_LOBBY');
               refreshOnlineData();
             }}
+            onOpenGuidebook={(book) => setActiveBook(book)}
           />
         )
       )}
@@ -625,10 +760,15 @@ export default function App() {
         <RoleSelection
           theme={user.settings.theme}
           plan={user.plan}
+          lang={lang}
           onBack={() => setScreen('MODE_SELECT')}
           onSelectBasic={() => {
             setSetupError(null);
             setScreen('GAME_SETUP');
+          }}
+          onSelectAdvanced={() => {
+            setSetupError(null);
+            setScreen('ADVANCED_GAME_SETUP');
           }}
         />
       )}
@@ -637,8 +777,22 @@ export default function App() {
         <GameSetup
           theme={user.settings.theme}
           plan={user.plan}
+          lang={lang}
           onBack={() => setScreen('ROLE_SELECT')}
           onCreateGame={handleCreateGame}
+          creating={gameBusy}
+          error={setupError}
+        />
+      )}
+
+      {screen === 'ADVANCED_GAME_SETUP' && (
+        <AdvancedGameSetup
+          theme={user.settings.theme}
+          plan={user.plan}
+          lang={lang}
+          unlockedAdvancedRoles={user.unlockedAdvancedRoles}
+          onBack={() => setScreen('ROLE_SELECT')}
+          onCreateGame={handleCreateAdvancedGame}
           creating={gameBusy}
           error={setupError}
         />
@@ -648,18 +802,22 @@ export default function App() {
         <GameBoard
           user={user}
           game={game}
+          lang={lang}
           busy={gameBusy}
           error={gameError}
           onStartNight={() => runGameAction(game.id, () => api.startNight(game.id))}
           onSubmitNightAction={(payload) =>
             runGameAction(game.id, () => api.submitNightAction(game.id, payload))
           }
+          onSubmitJudgeAction={(payload) =>
+            runGameAction(game.id, () => api.submitJudgeAction(game.id, payload))
+          }
           onUsePowerUp={handleUsePowerUp}
           onAdvanceNightStep={() => runGameAction(game.id, () => api.advanceNightStep(game.id))}
           onAdvanceMorning={() => runGameAction(game.id, () => api.advanceMorning(game.id))}
           onSubmitVote={(targetId) => runGameAction(game.id, () => api.submitVote(game.id, targetId))}
           onAdvanceVoteResult={() => runGameAction(game.id, () => api.advanceVoteResult(game.id))}
-          onOpenGuidebook={() => setShowGuidebook(true)}
+          onOpenGuidebook={(book) => setActiveBook(book ?? 'ROLES')}
           onConfirmExit={handleConfirmExitGame}
           onPlayAgain={handlePlayAgain}
           onReturnToMenu={() => {
@@ -729,6 +887,7 @@ export default function App() {
       {screen === 'PROFILE' && (
         <ProfileScreen
           user={user}
+          lang={lang}
           onBack={() => setScreen('MAIN_MENU')}
           onLogout={handleLogout}
           onOpenAvatarShop={() => setScreen('AVATAR_SHOP')}
@@ -738,16 +897,17 @@ export default function App() {
 
       {(screen === 'OPTIONS' || screen === 'SETTINGS') && (
         <SettingsScreen
-          modeLabel={screen === 'OPTIONS' ? 'PILIHAN' : 'TETAPAN'}
+          modeLabel={screen === 'OPTIONS' ? s.optionsBtn : s.settingsBtn}
           user={user}
           settings={user.settings}
+          lang={lang}
           onBack={() => setScreen('MAIN_MENU')}
           onUpdateSettings={handleUpdateSettings}
           onOpenTutorial={() => {
             setPendingModeAfterTutorial(false);
             setShowIntroTutorial(true);
           }}
-          onOpenGuidebook={() => setShowGuidebook(true)}
+          onOpenGuidebook={(book) => setActiveBook(book ?? 'ROLES')}
           onOpenStarPlan={() => setStarPlanOpen(true)}
           onLogout={handleLogout}
         />
@@ -767,16 +927,17 @@ export default function App() {
       {showIntroTutorial && (
         <TutorialModal
           variant="intro"
+          lang={lang}
           onFinish={handleFinishIntroTutorial}
           onClose={handleFinishIntroTutorial}
         />
       )}
 
-      {showGuidebook && (
-        <TutorialModal
-          variant="guidebook"
-          onFinish={handleFinishGuidebook}
-          onClose={() => setShowGuidebook(false)}
+      {activeBook && (
+        <GuidebookBooksModal
+          initialBook={activeBook}
+          lang={lang}
+          onClose={handleCloseBooks}
         />
       )}
 

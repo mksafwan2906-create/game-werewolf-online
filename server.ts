@@ -4,7 +4,14 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import type { BoxId, PowerUpId } from './src/shared/economy.ts';
-import type { DifficultyId, FactRewardPurpose, RoleId, UserSettings } from './src/shared/types.ts';
+import type {
+  AdvancedRoleId,
+  AnyRoleId,
+  DifficultyId,
+  FactRewardPurpose,
+  RoleId,
+  UserSettings,
+} from './src/shared/types.ts';
 import {
   attachOnlineWebSocket,
   createOnlineRoomForUser,
@@ -30,6 +37,24 @@ import {
   usePowerUpInGame,
 } from './server/gameEngine.ts';
 import {
+  ADV_MAX_PLAYERS,
+  ADV_MIN_PLAYERS,
+  advanceAdvancedFromMorning,
+  advanceAdvancedFromVoteResult,
+  advanceAdvancedNightTurnStep,
+  createAdvancedGameSession,
+  deleteAdvancedGameForUser,
+  getActiveAdvancedGameForUser,
+  getAdvancedGameByIdForUser,
+  isValidAdvancedRoleId,
+  projectAdvancedClientGameState,
+  startAdvancedNightPhase,
+  submitAdvancedHumanNightAction,
+  submitAdvancedHumanVote,
+  submitJudgeAction,
+  usePowerUpInAdvancedGame,
+} from './server/advancedGameEngine.ts';
+import {
   activateStarPlanPrototype,
   authenticateUser,
   buyAvatar,
@@ -42,6 +67,7 @@ import {
   createSessionToken,
   createUser,
   equipAvatar,
+  getMissingAdvancedRolesForUser,
   getStarPlanPrototypeStatus,
   getUserByToken,
   markUserTutorialSeen,
@@ -118,6 +144,10 @@ function isValidRoleId(val: unknown): val is RoleId {
     val === 'VILLAGER' ||
     val === 'JOKER'
   );
+}
+
+function isValidAnyRoleId(val: unknown): val is AnyRoleId {
+  return isValidRoleId(val) || isValidAdvancedRoleId(val);
 }
 
 function isSafeLanCorsOrigin(origin: string, reqHost?: string): boolean {
@@ -250,6 +280,7 @@ async function startServer(): Promise<void> {
       sfxEnabled: body?.sfxEnabled,
       sfxVolume: body?.sfxVolume,
       displayMode: body?.displayMode,
+      language: body?.language,
     });
     if (!updated.ok) {
       res.status(updated.status).json({ error: updated.error });
@@ -470,7 +501,7 @@ async function startServer(): Promise<void> {
 
   app.post('/api/roles/upgrade-probability', requireAuth, (req: AuthedRequest, res: Response) => {
     const roleId = req.body?.roleId;
-    if (!isValidRoleId(roleId)) {
+    if (!isValidAnyRoleId(roleId)) {
       res.status(400).json({ error: 'Role tidak sah.' });
       return;
     }
@@ -488,7 +519,7 @@ async function startServer(): Promise<void> {
 
   app.post('/api/roles/upgrade-level', requireAuth, (req: AuthedRequest, res: Response) => {
     const roleId = req.body?.roleId;
-    if (!isValidRoleId(roleId)) {
+    if (!isValidAnyRoleId(roleId)) {
       res.status(400).json({ error: 'Role tidak sah.' });
       return;
     }
@@ -524,23 +555,74 @@ async function startServer(): Promise<void> {
     res.json({ message: outcome.message, user: toPublicProfile(outcome.user) });
   });
 
-  // --- GAME ROUTES (SERVER-AUTHORITATIVE HOST) ---
+  // --- GAME ROUTES (SERVER-AUTHORITATIVE HOST: BASIC & ADVANCED MODES) ---
   app.post('/api/game/create', requireAuth, (req: AuthedRequest, res: Response) => {
+    const mode = req.body?.mode === 'ADVANCED' ? 'ADVANCED' : 'BASIC';
     const totalPlayersRaw = Number(req.body?.totalPlayers);
     const difficultyRaw = req.body?.difficulty;
 
-    if (!Number.isFinite(totalPlayersRaw) || totalPlayersRaw < 6 || totalPlayersRaw > 10) {
-      res.status(400).json({ error: 'Jumlah pemain mestilah antara 6 hingga 10 orang.' });
-      return;
-    }
     if (!isValidDifficulty(difficultyRaw)) {
       res.status(400).json({ error: 'Tahap kesukaran tidak sah.' });
       return;
     }
 
+    const displayName = req.authUser!.fullName.split(' ')[0] || req.authUser!.username;
+
+    if (mode === 'ADVANCED') {
+      if (
+        !Number.isInteger(totalPlayersRaw) ||
+        totalPlayersRaw < ADV_MIN_PLAYERS ||
+        totalPlayersRaw > ADV_MAX_PLAYERS
+      ) {
+        res.status(400).json({
+          error: `Jumlah pemain Mod Lanjutan mestilah antara ${ADV_MIN_PLAYERS} hingga ${ADV_MAX_PLAYERS} orang.`,
+        });
+        return;
+      }
+      const rawRoles: unknown[] = Array.isArray(req.body?.selectedAdvancedRoles)
+        ? req.body.selectedAdvancedRoles
+        : [];
+      const validRoles = rawRoles.filter((v): v is AdvancedRoleId => isValidAdvancedRoleId(v));
+      const uniqueRoles: AdvancedRoleId[] = [...new Set(validRoles)];
+      if (uniqueRoles.length !== rawRoles.length || uniqueRoles.length < 1 || uniqueRoles.length > 6) {
+        res.status(400).json({
+          error: 'Sila pilih antara 1 hingga 6 Peranan Lanjutan yang sah tanpa pendua.',
+        });
+        return;
+      }
+      const missingRoles = getMissingAdvancedRolesForUser(req.authUser!, uniqueRoles);
+      if (missingRoles.length > 0) {
+        const isEn = req.authUser!.settings?.language === 'en';
+        res.status(403).json({
+          error: isEn
+            ? `These Advanced Roles are still locked on your account: ${missingRoles.join(', ')}. Open a Good Box or Legends Box to obtain them!`
+            : `Kad Peranan Lanjutan berikut belum dimiliki: ${missingRoles.join(', ')}. Buka Kotak Good atau Kotak Legends untuk mendapatkannya!`,
+          lockedRoles: missingRoles,
+        });
+        return;
+      }
+      // Clear any previous Basic game owned by this user so /current stays unambiguous
+      deleteGameForUser(req.authUser!.id);
+      const advSession = createAdvancedGameSession(
+        req.authUser!.id,
+        displayName,
+        totalPlayersRaw,
+        difficultyRaw,
+        uniqueRoles,
+      );
+      res.status(201).json({ game: projectAdvancedClientGameState(advSession) });
+      return;
+    }
+
+    if (!Number.isFinite(totalPlayersRaw) || totalPlayersRaw < 6 || totalPlayersRaw > 10) {
+      res.status(400).json({ error: 'Jumlah pemain mestilah antara 6 hingga 10 orang.' });
+      return;
+    }
+
+    deleteAdvancedGameForUser(req.authUser!.id);
     const session = createGameSession(
       req.authUser!.id,
-      req.authUser!.fullName.split(' ')[0] || req.authUser!.username,
+      displayName,
       totalPlayersRaw,
       difficultyRaw,
     );
@@ -548,6 +630,11 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/game/current', requireAuth, (req: AuthedRequest, res: Response) => {
+    const adv = getActiveAdvancedGameForUser(req.authUser!.id);
+    if (adv) {
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
     const session = getActiveGameForUser(req.authUser!.id);
     if (!session) {
       res.json({ game: null });
@@ -557,6 +644,16 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/game/:id/start-night', requireAuth, (req: AuthedRequest, res: Response) => {
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      if (adv.phase !== 'ROLE_REVEAL') {
+        res.status(400).json({ error: 'Permainan sudah pun bermula.' });
+        return;
+      }
+      startAdvancedNightPhase(adv);
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
     const session = getGameByIdForUser(req.params.id, req.authUser!.id);
     if (!session) {
       res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
@@ -571,14 +668,28 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/game/:id/powerup', requireAuth, (req: AuthedRequest, res: Response) => {
-    const session = getGameByIdForUser(req.params.id, req.authUser!.id);
-    if (!session) {
-      res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
-      return;
-    }
     const powerUpId = req.body?.powerUpId;
     if (!isValidPowerUpId(powerUpId)) {
       res.status(400).json({ error: 'Power-up tidak sah.' });
+      return;
+    }
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      const outcome = usePowerUpInAdvancedGame(adv, powerUpId);
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      res.json({
+        clue: outcome.clue,
+        user: outcome.user,
+        game: projectAdvancedClientGameState(adv),
+      });
+      return;
+    }
+    const session = getGameByIdForUser(req.params.id, req.authUser!.id);
+    if (!session) {
+      res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
       return;
     }
     const outcome = usePowerUpInGame(session, powerUpId);
@@ -594,13 +705,29 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/game/:id/night-action', requireAuth, (req: AuthedRequest, res: Response) => {
+    const skip = Boolean(req.body?.skip);
+    const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : null;
+    const predictedTeam =
+      req.body?.predictedTeam === 'EVIL' || req.body?.predictedTeam === 'NEUTRAL'
+        ? req.body.predictedTeam
+        : null;
+
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      const outcome = submitAdvancedHumanNightAction(adv, { skip, targetId, predictedTeam });
+      if (!outcome.ok) {
+        res.status(400).json({ error: outcome.error });
+        return;
+      }
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
+
     const session = getGameByIdForUser(req.params.id, req.authUser!.id);
     if (!session) {
       res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
       return;
     }
-    const skip = Boolean(req.body?.skip);
-    const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : null;
     const outcome = submitHumanNightAction(session, { skip, targetId });
     if (!outcome.ok) {
       res.status(400).json({ error: outcome.error });
@@ -610,6 +737,14 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/game/:id/night-step', requireAuth, (req: AuthedRequest, res: Response) => {
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      if (adv.phase === 'NIGHT_ACTION') {
+        advanceAdvancedNightTurnStep(adv);
+      }
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
     const session = getGameByIdForUser(req.params.id, req.authUser!.id);
     if (!session) {
       res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
@@ -624,6 +759,16 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/game/:id/advance-morning', requireAuth, (req: AuthedRequest, res: Response) => {
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      if (adv.phase !== 'MORNING_REPORT') {
+        res.status(400).json({ error: 'Sekarang bukan fasa laporan pagi.' });
+        return;
+      }
+      advanceAdvancedFromMorning(adv);
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
     const session = getGameByIdForUser(req.params.id, req.authUser!.id);
     if (!session) {
       res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
@@ -637,13 +782,43 @@ async function startServer(): Promise<void> {
     res.json({ game: projectClientGameState(session) });
   });
 
+  app.post('/api/game/:id/judge-action', requireAuth, (req: AuthedRequest, res: Response) => {
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (!adv) {
+      res.status(404).json({ error: 'Sesi Mod Lanjutan tidak ditemui.' });
+      return;
+    }
+    const action = req.body?.action;
+    if (action !== 'DECLINE' && action !== 'JUDGE' && action !== 'TIEBREAK') {
+      res.status(400).json({ error: 'Tindakan The Judge tidak sah.' });
+      return;
+    }
+    const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : null;
+    const outcome = submitJudgeAction(adv, { action, targetId });
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error });
+      return;
+    }
+    res.json({ game: projectAdvancedClientGameState(adv) });
+  });
+
   app.post('/api/game/:id/vote', requireAuth, (req: AuthedRequest, res: Response) => {
+    const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : null;
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      const outcome = submitAdvancedHumanVote(adv, targetId);
+      if (!outcome.ok) {
+        res.status(400).json({ error: outcome.error });
+        return;
+      }
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
     const session = getGameByIdForUser(req.params.id, req.authUser!.id);
     if (!session) {
       res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
       return;
     }
-    const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : null;
     const outcome = submitHumanVote(session, targetId);
     if (!outcome.ok) {
       res.status(400).json({ error: outcome.error });
@@ -653,6 +828,16 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/game/:id/advance-vote-result', requireAuth, (req: AuthedRequest, res: Response) => {
+    const adv = getAdvancedGameByIdForUser(req.params.id, req.authUser!.id);
+    if (adv) {
+      if (adv.phase !== 'VOTE_RESULT') {
+        res.status(400).json({ error: 'Tiada keputusan undian untuk diteruskan.' });
+        return;
+      }
+      advanceAdvancedFromVoteResult(adv);
+      res.json({ game: projectAdvancedClientGameState(adv) });
+      return;
+    }
     const session = getGameByIdForUser(req.params.id, req.authUser!.id);
     if (!session) {
       res.status(404).json({ error: 'Sesi permainan tidak ditemui.' });
@@ -668,6 +853,7 @@ async function startServer(): Promise<void> {
 
   app.delete('/api/game/:id', requireAuth, (req: AuthedRequest, res: Response) => {
     deleteGameForUser(req.authUser!.id, req.params.id);
+    deleteAdvancedGameForUser(req.authUser!.id, req.params.id);
     res.json({ ok: true });
   });
 

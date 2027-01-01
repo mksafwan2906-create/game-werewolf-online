@@ -2,11 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ALL_ADVANCED_ROLE_IDS,
   ALL_BASIC_ROLES,
   ALL_DAILY_TASKS,
   AVATAR_CATALOG,
   BASE_ROLE_PROBABILITY,
   DAILY_AD_STAR_AMOUNT,
+  FREE_ADVANCED_ROLES,
   DAILY_DIAMOND_TASKS,
   DAILY_FREE_STAR_AMOUNT,
   DAILY_STAR_TASKS,
@@ -51,9 +53,14 @@ import {
 } from '../src/shared/facts.ts';
 import {
   ACHIEVEMENT_DEFS,
+  ADVANCED_ROLES_INFO,
   type AccountModerationState,
   type AchievementId,
   type AchievementProgress,
+  type AdvancedRoleCardReward,
+  type AdvancedRoleCharacterState,
+  type AdvancedRoleId,
+  type AnyRoleId,
   type BoxHistoryEntry,
   type BoxOpenResult,
   type DailyClaimsState,
@@ -62,6 +69,7 @@ import {
   type FactRewardClaimResult,
   type FactRewardPurpose,
   type FactRewardSessionView,
+  type LanguageCode,
   type LuckyWheelStatus,
   type ModerationAppealItem,
   type NotificationDots,
@@ -130,6 +138,7 @@ export interface StoredUser {
   lastHeartbeatAtMs: number | null;
   inventory: Record<PowerUpId, number>;
   roleCharacters: Record<RoleId, RoleCharacterState>;
+  advancedRoleCharacters: Record<AdvancedRoleId, AdvancedRoleCharacterState>;
   roleHistory: RoleHistoryStats;
   moderation: AccountModerationState & {
     lastViolationMessage?: string | null;
@@ -152,6 +161,8 @@ export interface StoredUser {
   goodBoxLastFreeAt: number | null;
   goodBoxFactProgress: number; // 0..5 sesi Fact Reward
   goodBoxFactUsedIds: string[];
+  goodBoxAdvCounter: number; // 0..9 pembukaan Kotak Good berjaya sejak jaminan terakhir
+  legendsBoxAdvCounter: number; // 0..4 pembukaan Kotak Legends berjaya sejak jaminan terakhir
   boxHistory: BoxHistoryEntry[];
   recentFactIds: string[];
   factRewardSessions: StoredFactSession[];
@@ -192,14 +203,50 @@ const DEFAULT_SETTINGS: UserSettings = {
   sfxEnabled: true,
   sfxVolume: 75,
   displayMode: 'full',
+  language: null,
 };
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const STORE_PATH = path.resolve(DATA_DIR, 'werewolf-store.json');
+const STORE_SCHEMA_VERSION = 5;
 
-function assertSafeStorePath(): void {
-  if (!STORE_PATH.startsWith(DATA_DIR + path.sep)) {
+function getDataDir(): string {
+  const configured = process.env.WEREWOLF_DATA_DIR?.trim();
+  return configured ? path.resolve(configured) : path.resolve(process.cwd(), 'data');
+}
+
+function getStorePath(): string {
+  const dataDir = getDataDir();
+  const storePath = path.resolve(dataDir, 'werewolf-store.json');
+  if (!storePath.startsWith(dataDir + path.sep)) {
     throw new Error('Laluan storan data tidak sah.');
+  }
+  return storePath;
+}
+
+function getBackupsDir(): string {
+  const dataDir = getDataDir();
+  const backupsDir = path.resolve(dataDir, 'backups');
+  if (!backupsDir.startsWith(dataDir + path.sep)) {
+    throw new Error('Laluan folder sandaran tidak sah.');
+  }
+  return backupsDir;
+}
+
+function backupStoreFile(tag: string): string | null {
+  try {
+    const storePath = getStorePath();
+    if (!fs.existsSync(storePath)) return null;
+    const backupsDir = getBackupsDir();
+    if (!fs.existsSync(backupsDir)) {
+      fs.mkdirSync(backupsDir, { recursive: true });
+    }
+    const safeTag = tag.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'backup';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupPath = path.resolve(backupsDir, `werewolf-store-${safeTag}-${stamp}.json`);
+    if (!backupPath.startsWith(backupsDir + path.sep)) return null;
+    fs.copyFileSync(storePath, backupPath);
+    return backupPath;
+  } catch {
+    return null;
   }
 }
 
@@ -213,6 +260,36 @@ function defaultRoleCharacters(starterCards: number): Record<RoleId, RoleCharact
     };
   }
   return out;
+}
+
+function defaultAdvancedRoleCharacters(options?: {
+  unlockAll?: boolean;
+}): Record<AdvancedRoleId, AdvancedRoleCharacterState> {
+  const out = {} as Record<AdvancedRoleId, AdvancedRoleCharacterState>;
+  for (const r of ALL_ADVANCED_ROLE_IDS) {
+    const isFree = FREE_ADVANCED_ROLES.includes(r);
+    const unlocked = Boolean(options?.unlockAll || isFree);
+    out[r] = {
+      unlocked,
+      level: 1,
+      cards: unlocked ? 1 : 0,
+      probability: BASE_ROLE_PROBABILITY,
+    };
+  }
+  return out;
+}
+
+export function getUnlockedAdvancedRoles(
+  user: Pick<StoredUser, 'advancedRoleCharacters'>,
+): AdvancedRoleId[] {
+  return ALL_ADVANCED_ROLE_IDS.filter((r) => Boolean(user.advancedRoleCharacters?.[r]?.unlocked));
+}
+
+export function getMissingAdvancedRolesForUser(
+  user: Pick<StoredUser, 'advancedRoleCharacters'>,
+  selectedRoles: AdvancedRoleId[],
+): AdvancedRoleId[] {
+  return selectedRoles.filter((r) => !user.advancedRoleCharacters?.[r]?.unlocked);
 }
 
 function defaultRoleHistory(): RoleHistoryStats {
@@ -393,6 +470,10 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
         ? Math.max(0, Math.min(100, Math.round(rawSettings.sfxVolume)))
         : 75,
     displayMode: rawSettings.displayMode === 'compact' ? 'compact' : 'full',
+    language:
+      rawSettings.language === 'ms' || rawSettings.language === 'en'
+        ? (rawSettings.language as LanguageCode)
+        : null,
   };
 
   const transactions: EconomyTransaction[] = Array.isArray(raw.transactions)
@@ -454,6 +535,61 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
   }
   const finalOwnedAvatars = [...ownedSet];
 
+  // Migrasi kad Peranan Lanjutan (Guardian percuma; 5 lagi dikunci kecuali dimiliki atau Pelan Star)
+  const hasRawAdv = Boolean(raw.advancedRoleCharacters && typeof raw.advancedRoleCharacters === 'object');
+  if (!hasRawAdv) didMigrate = true;
+  const migratedAdvancedRoles = defaultAdvancedRoleCharacters();
+  for (const r of ALL_ADVANCED_ROLE_IDS) {
+    const isFree = FREE_ADVANCED_ROLES.includes(r);
+    const existing = hasRawAdv ? raw.advancedRoleCharacters?.[r] : undefined;
+    if (existing) {
+      const lvl: RoleLevel = existing.level === 2 ? 2 : existing.level === 3 ? 3 : 1;
+      const maxProb = lvl === 3 ? 50 : lvl === 2 ? 40 : 30;
+      const prob =
+        typeof existing.probability === 'number' && Number.isFinite(existing.probability)
+          ? Math.max(BASE_ROLE_PROBABILITY, Math.min(maxProb, existing.probability))
+          : BASE_ROLE_PROBABILITY;
+      const rawCards =
+        typeof existing.cards === 'number' && Number.isFinite(existing.cards)
+          ? Math.max(0, Math.floor(existing.cards))
+          : 0;
+      const alreadyUnlocked = Boolean(existing.unlocked) || rawCards > 0 || isFree || plan === 'STAR';
+      const needsFreeSeed = isFree && !existing.unlocked && rawCards === 0 && lvl === 1;
+      const needsStarSeed = plan === 'STAR' && !existing.unlocked && rawCards === 0 && lvl === 1;
+      const finalCards = needsFreeSeed || needsStarSeed ? Math.max(1, rawCards) : rawCards;
+      if (alreadyUnlocked !== Boolean(existing.unlocked) || finalCards !== rawCards) {
+        didMigrate = true;
+      }
+      migratedAdvancedRoles[r] = {
+        unlocked: alreadyUnlocked,
+        level: lvl,
+        cards: finalCards,
+        probability: prob,
+      };
+    } else {
+      const unlocked = isFree || plan === 'STAR';
+      migratedAdvancedRoles[r] = {
+        unlocked,
+        level: 1,
+        cards: unlocked ? 1 : 0,
+        probability: BASE_ROLE_PROBABILITY,
+      };
+      didMigrate = true;
+    }
+  }
+
+  if (raw.goodBoxAdvCounter === undefined || raw.legendsBoxAdvCounter === undefined) {
+    didMigrate = true;
+  }
+  const goodBoxAdvCounter =
+    typeof raw.goodBoxAdvCounter === 'number' && Number.isFinite(raw.goodBoxAdvCounter)
+      ? Math.max(0, Math.min(GOOD_BOX_CONFIG.advancedRoleGuaranteeEvery - 1, Math.floor(raw.goodBoxAdvCounter)))
+      : 0;
+  const legendsBoxAdvCounter =
+    typeof raw.legendsBoxAdvCounter === 'number' && Number.isFinite(raw.legendsBoxAdvCounter)
+      ? Math.max(0, Math.min(LEGEND_BOX_CONFIG.advancedRoleGuaranteeEvery - 1, Math.floor(raw.legendsBoxAdvCounter)))
+      : 0;
+
   const user: StoredUser = {
     id: raw.id,
     fullName: raw.fullName ?? 'Pemain',
@@ -488,6 +624,7 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
       wordClue,
     },
     roleCharacters: migratedRoles,
+    advancedRoleCharacters: migratedAdvancedRoles,
     roleHistory: (() => {
       const rh = defaultRoleHistory();
       if (raw.roleHistory && typeof raw.roleHistory === 'object') {
@@ -582,6 +719,8 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
     goodBoxFactUsedIds: Array.isArray(raw.goodBoxFactUsedIds)
       ? raw.goodBoxFactUsedIds.filter((s): s is string => typeof s === 'string').slice(-10)
       : [],
+    goodBoxAdvCounter,
+    legendsBoxAdvCounter,
     boxHistory: Array.isArray(raw.boxHistory) ? raw.boxHistory.slice(0, 30) : [],
     recentFactIds: Array.isArray(raw.recentFactIds)
       ? raw.recentFactIds.filter((s): s is string => typeof s === 'string').slice(-12)
@@ -670,60 +809,96 @@ function normalizeUserRecord(raw: Partial<StoredUser> & { id: string }): {
 }
 
 function emptyStore(): StoreSchema {
-  return { version: 4, users: [], sessions: [] };
+  return { version: STORE_SCHEMA_VERSION, users: [], sessions: [] };
 }
 
 let memoryStore: StoreSchema | null = null;
+let loadedStorePath: string | null = null;
+
+/**
+ * Kosongkan cache memori pelayan (untuk ujian mula semula/migrasi).
+ * Tidak memadam data cakera.
+ */
+export function resetStoreCacheForTest(): void {
+  memoryStore = null;
+  loadedStorePath = null;
+}
 
 function ensureStoreLoaded(): StoreSchema {
-  if (memoryStore) return memoryStore;
-  assertSafeStorePath();
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  const dataDir = getDataDir();
+  const storePath = getStorePath();
+  if (memoryStore && loadedStorePath === storePath) return memoryStore;
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
   }
-  if (!fs.existsSync(STORE_PATH)) {
+  if (!fs.existsSync(storePath)) {
     memoryStore = emptyStore();
+    loadedStorePath = storePath;
     persistStore();
     return memoryStore;
   }
+  let parsed: StoreSchema;
   try {
-    const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as StoreSchema;
-    if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.sessions)) {
-      memoryStore = emptyStore();
-    } else {
-      const now = Date.now();
-      let anyMigrated = false;
-      const normalizedUsers = parsed.users.map((u) => {
-        const res = normalizeUserRecord(u);
-        if (res.didMigrate) anyMigrated = true;
-        return res.user;
-      });
-      const validSessions = parsed.sessions.filter((s) => Date.parse(s.expiresAt) > now);
-      const needsPersist = anyMigrated || (parsed.version ?? 1) < 4;
-      memoryStore = { version: 4, users: normalizedUsers, sessions: validSessions };
-      if (needsPersist) {
-        persistStore();
-      }
-    }
-  } catch {
-    memoryStore = emptyStore();
+    const raw = fs.readFileSync(storePath, 'utf-8');
+    parsed = JSON.parse(raw) as StoreSchema;
+  } catch (err) {
+    const backup = backupStoreFile('corrupt');
+    console.error(
+      `[store] Ralat membaca fail storan akaun (${storePath}). Sandaran disimpan di: ${backup ?? 'gagal'}.`,
+      err,
+    );
+    throw new Error('Fail storan akaun tidak dapat dibaca. Data asal telah disandarkan dan tidak ditimpa.');
+  }
+
+  if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.sessions)) {
+    const backup = backupStoreFile('invalid-schema');
+    console.error(
+      `[store] Skema storan tidak sah (${storePath}). Sandaran disimpan di: ${backup ?? 'gagal'}.`,
+    );
+    throw new Error('Skema fail storan akaun tidak sah. Data asal telah disandarkan dan tidak ditimpa.');
+  }
+
+  const prevVersion = typeof parsed.version === 'number' ? parsed.version : 1;
+  const now = Date.now();
+  let anyMigrated = false;
+  const normalizedUsers = parsed.users.map((u) => {
+    const res = normalizeUserRecord(u);
+    if (res.didMigrate) anyMigrated = true;
+    return res.user;
+  });
+  const validSessions = parsed.sessions.filter((s) => Date.parse(s.expiresAt) > now);
+  const needsPersist = anyMigrated || prevVersion < STORE_SCHEMA_VERSION;
+  if (needsPersist && prevVersion < STORE_SCHEMA_VERSION) {
+    backupStoreFile(`pre-v${prevVersion}`);
+  }
+  memoryStore = { version: STORE_SCHEMA_VERSION, users: normalizedUsers, sessions: validSessions };
+  loadedStorePath = storePath;
+  if (needsPersist) {
+    persistStore();
   }
   return memoryStore;
 }
 
 function persistStore(): void {
-  assertSafeStorePath();
+  const dataDir = getDataDir();
+  const storePath = getStorePath();
   if (!memoryStore) return;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
   }
-  const tmpPath = path.resolve(DATA_DIR, `werewolf-store.${process.pid}.tmp`);
-  if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
+  const tmpPath = path.resolve(dataDir, `werewolf-store.${process.pid}.${Date.now()}.tmp`);
+  if (!tmpPath.startsWith(dataDir + path.sep)) {
     throw new Error('Laluan fail sementara tidak sah.');
   }
-  fs.writeFileSync(tmpPath, JSON.stringify(memoryStore, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, STORE_PATH);
+  const payload = JSON.stringify(memoryStore, null, 2);
+  const fd = fs.openSync(tmpPath, 'w', 0o600);
+  try {
+    fs.writeFileSync(fd, payload, 'utf-8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmpPath, storePath);
 }
 
 function logTx(
@@ -908,6 +1083,10 @@ function buildDailyClaimsView(user: StoredUser, nowMs = Date.now()): DailyClaims
     goodBoxNextFreeAt: goodReady || user.goodBoxLastFreeAt === null ? null : user.goodBoxLastFreeAt + goodResetMs,
     goodBoxFactProgress: user.goodBoxFactProgress,
     goodBoxFactRequired: GOOD_BOX_FACT_SESSIONS_REQUIRED,
+    goodBoxAdvCounter: user.goodBoxAdvCounter ?? 0,
+    goodBoxAdvGuaranteeEvery: GOOD_BOX_CONFIG.advancedRoleGuaranteeEvery,
+    legendsBoxAdvCounter: user.legendsBoxAdvCounter ?? 0,
+    legendsBoxAdvGuaranteeEvery: LEGEND_BOX_CONFIG.advancedRoleGuaranteeEvery,
     nextDailyResetAt: getNextMalaysiaMidnightMs(nowMs),
     boxHistory: Array.isArray(user.boxHistory) ? user.boxHistory.slice(0, 12) : [],
     serverNow: nowMs,
@@ -985,6 +1164,13 @@ export function toPublicProfile(user: StoredUser): PublicUserProfile {
       acc[r] = { ...user.roleCharacters[r] };
       return acc;
     }, {} as Record<RoleId, RoleCharacterState>),
+    advancedRoleCharacters: ALL_ADVANCED_ROLE_IDS.reduce((acc, r) => {
+      acc[r] = { ...user.advancedRoleCharacters[r] };
+      return acc;
+    }, {} as Record<AdvancedRoleId, AdvancedRoleCharacterState>),
+    unlockedAdvancedRoles: getUnlockedAdvancedRoles(user),
+    goodBoxAdvCounter: user.goodBoxAdvCounter ?? 0,
+    legendsBoxAdvCounter: user.legendsBoxAdvCounter ?? 0,
     roleHistory: {
       totalEligibleGames: user.roleHistory.totalEligibleGames,
       counts: ALL_BASIC_ROLES.reduce((acc, r) => {
@@ -1061,6 +1247,7 @@ export function createUser(fullName: string, username: string, password: string)
       wordClue: STARTER_GIFT.wordClue,
     },
     roleCharacters: defaultRoleCharacters(STARTER_GIFT.roleCardsEach),
+    advancedRoleCharacters: defaultAdvancedRoleCharacters(),
     roleHistory: defaultRoleHistory(),
     moderation: defaultModeration(),
     ownedAvatars: [...FREE_AVATAR_IDS],
@@ -1074,6 +1261,8 @@ export function createUser(fullName: string, username: string, password: string)
     goodBoxLastFreeAt: null,
     goodBoxFactProgress: 0,
     goodBoxFactUsedIds: [],
+    goodBoxAdvCounter: 0,
+    legendsBoxAdvCounter: 0,
     boxHistory: [],
     recentFactIds: [],
     factRewardSessions: [],
@@ -1198,6 +1387,9 @@ export function updateUserSettings(userId: string, partial: Partial<UserSettings
   }
   if (partial.displayMode && allowedDisplay.has(partial.displayMode)) {
     user.settings.displayMode = partial.displayMode;
+  }
+  if (partial.language === 'ms' || partial.language === 'en') {
+    user.settings.language = partial.language;
   }
 
   persistStore();
@@ -1334,6 +1526,17 @@ export function activateStarPlanPrototype(
     for (const r of ALL_BASIC_ROLES) {
       user.roleCharacters[r].cards += STAR_PLAN_BENEFITS.roleCardsEach;
     }
+    // Pelan Star: buka kunci semua 6 Advanced Role dengan tepat 1 salinan setiap satu
+    // (tiada kad pendua naik taraf tambahan & tiada naik taraf tahap/kebarangkalian percuma)
+    for (const r of ALL_ADVANCED_ROLE_IDS) {
+      const adv = user.advancedRoleCharacters[r];
+      if (!adv.unlocked) {
+        adv.unlocked = true;
+        adv.cards = Math.max(STAR_PLAN_BENEFITS.advancedRoleCardsEach, adv.cards);
+      } else if (adv.level === 1 && adv.cards < STAR_PLAN_BENEFITS.advancedRoleCardsEach) {
+        adv.cards = STAR_PLAN_BENEFITS.advancedRoleCardsEach;
+      }
+    }
     user.rareBoxBonusClaims = (user.rareBoxBonusClaims ?? 0) + STAR_PLAN_BENEFITS.rareBoxClaims;
     for (const aid of STAR_PLAN_AVATAR_IDS) {
       if (!user.ownedAvatars.includes(aid)) {
@@ -1344,7 +1547,7 @@ export function activateStarPlanPrototype(
     logTx(
       user,
       'STAR_PLAN_GRANT',
-      'Pengaktifan Pelan Star (Akses Prototaip): +1,000 Star, +30 Diamond, +5 Tiket, +5 Pusingan Roda, +3 setiap Kuasa Khas, +6 Kad Role, +3 Tuntutan Kotak Rare, Avatar & Tema Eksklusif.',
+      'Pengaktifan Pelan Star (Akses Prototaip): +1,000 Star, +30 Diamond, +5 Tiket, +5 Pusingan Roda, +3 setiap Kuasa Khas, +6 Kad Basic Role, semua 6 Advanced Role dibuka (1 salinan setiap satu), +3 Tuntutan Kotak Rare, Avatar & Tema Eksklusif.',
       {
         stars: STAR_PLAN_BENEFITS.stars,
         diamonds: STAR_PLAN_BENEFITS.diamonds,
@@ -1378,7 +1581,7 @@ export function markUserTutorialSeen(
 // Offline Mode match reward: EXACTLY +3 Star on win, 0 Star on loss, deduplicated by gameId!
 export function recordGameOutcome(
   userId: string,
-  payload: { gameId: string; won: boolean; winningTeam: 'GOOD' | 'EVIL' | 'JOKER' },
+  payload: { gameId: string; won: boolean; winningTeam: 'GOOD' | 'EVIL' | 'JOKER' | 'COPIER' },
 ): { user: StoredUser; starsEarned: number; newlyUnlocked: AchievementProgress[]; duplicate: boolean } | null {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
@@ -1408,7 +1611,9 @@ export function recordGameOutcome(
     incrementTaskMetric(user, 'GAMES_WON', 1);
     if (payload.winningTeam === 'GOOD') user.winsByTeam.good += 1;
     if (payload.winningTeam === 'EVIL') user.winsByTeam.evil += 1;
-    if (payload.winningTeam === 'JOKER') user.winsByTeam.neutral += 1;
+    if (payload.winningTeam === 'JOKER' || payload.winningTeam === 'COPIER') {
+      user.winsByTeam.neutral += 1;
+    }
     logTx(user, 'MATCH_WIN', 'Ganjaran kemenangan Mod Luar Talian.', { stars: starsEarned });
   } else {
     user.losses += 1;
@@ -1774,6 +1979,86 @@ function rollRareBoxReward(
   };
 }
 
+/**
+ * Fungsi tulen untuk mengira langkah pembukaan Kotak Good / Legends bagi Kad Advanced Role.
+ * - Pembukaan ke-`guaranteeEvery`: dijamin 1 kad rawak, reset kaunter ke 0, abaikan roll rawak (maks 1 kad).
+ * - Pembukaan biasa: roll `chancePercent`%. Kemenangan rawak TIDAK reset atau membatalkan jaminan!
+ */
+export function evaluateAdvancedDropStep(
+  currentCounter: number,
+  guaranteeEvery: number,
+  chancePercent: number,
+  roll0To99: number,
+  roleIndex0To5: number,
+): { nextCounter: number; awardedRoleId: AdvancedRoleId | null; isGuaranteed: boolean } {
+  const safeCurrent = Math.max(0, Math.floor(currentCounter));
+  const incremented = safeCurrent + 1;
+  const safeRoleIndex = ((Math.floor(roleIndex0To5) % ALL_ADVANCED_ROLE_IDS.length) + ALL_ADVANCED_ROLE_IDS.length) % ALL_ADVANCED_ROLE_IDS.length;
+
+  if (incremented >= guaranteeEvery) {
+    return {
+      nextCounter: 0,
+      awardedRoleId: ALL_ADVANCED_ROLE_IDS[safeRoleIndex],
+      isGuaranteed: true,
+    };
+  }
+
+  const wonRandom = roll0To99 < chancePercent;
+  return {
+    nextCounter: incremented,
+    awardedRoleId: wonRandom ? ALL_ADVANCED_ROLE_IDS[safeRoleIndex] : null,
+    isGuaranteed: false,
+  };
+}
+
+function applyAdvancedRoleCardDrop(
+  user: StoredUser,
+  boxType: 'GOOD' | 'LEGENDS',
+): AdvancedRoleCardReward | null {
+  const isGood = boxType === 'GOOD';
+  const guaranteeEvery = isGood
+    ? GOOD_BOX_CONFIG.advancedRoleGuaranteeEvery
+    : LEGEND_BOX_CONFIG.advancedRoleGuaranteeEvery;
+  const chancePercent = isGood
+    ? GOOD_BOX_CONFIG.advancedRoleCardChancePercent
+    : LEGEND_BOX_CONFIG.advancedRoleCardChancePercent;
+  const currentCounter = isGood ? user.goodBoxAdvCounter ?? 0 : user.legendsBoxAdvCounter ?? 0;
+
+  const step = evaluateAdvancedDropStep(
+    currentCounter,
+    guaranteeEvery,
+    chancePercent,
+    crypto.randomInt(0, 100),
+    crypto.randomInt(0, ALL_ADVANCED_ROLE_IDS.length),
+  );
+
+  if (isGood) {
+    user.goodBoxAdvCounter = step.nextCounter;
+  } else {
+    user.legendsBoxAdvCounter = step.nextCounter;
+  }
+
+  if (!step.awardedRoleId) return null;
+
+  const state = user.advancedRoleCharacters[step.awardedRoleId];
+  const wasUnlocked = Boolean(state.unlocked);
+  if (!wasUnlocked) {
+    state.unlocked = true;
+    state.cards = Math.max(1, state.cards + 1);
+  } else {
+    state.cards += 1;
+  }
+
+  return {
+    roleId: step.awardedRoleId,
+    roleName: ADVANCED_ROLES_INFO[step.awardedRoleId].name,
+    isNewUnlock: !wasUnlocked,
+    isDuplicate: wasUnlocked,
+    isGuaranteed: step.isGuaranteed,
+    newCardCount: state.cards,
+  };
+}
+
 function rollGoodBoxReward(
   user: StoredUser,
   method: 'FREE' | 'DIAMOND' | 'ADS_TICKET' | 'FACT_REWARD',
@@ -1790,9 +2075,13 @@ function rollGoodBoxReward(
   addEarnedDiamonds(user, diamonds);
   user.roleCharacters[roleCard].cards += 1;
   if (adsTickets > 0) user.adsTickets += adsTickets;
+  const advancedRoleCard = applyAdvancedRoleCardDrop(user, 'GOOD');
   incrementTaskMetric(user, 'BOX_OPENED', 1);
 
-  const summary = `+${stars} Star, +${diamonds} Diamond, +1 Kad ${roleCard}${adsTickets > 0 ? `, +${adsTickets} Tiket` : ''}`;
+  const advSummary = advancedRoleCard
+    ? `, +1 Kad Advanced ${advancedRoleCard.roleName}${advancedRoleCard.isGuaranteed ? ' (Dijamin)' : ''}`
+    : '';
+  const summary = `+${stars} Star, +${diamonds} Diamond, +1 Kad ${roleCard}${adsTickets > 0 ? `, +${adsTickets} Tiket` : ''}${advSummary}`;
   recordBoxHistory(user, { boxId: 'GOOD', method, summary });
 
   const txType: EconomyTransaction['type'] =
@@ -1816,7 +2105,7 @@ function rollGoodBoxReward(
   return {
     boxId: 'GOOD',
     method,
-    rewards: { stars, diamonds, adsTickets, roleCard, roleCards: [roleCard] },
+    rewards: { stars, diamonds, adsTickets, roleCard, roleCards: [roleCard], advancedRoleCard },
     user: toPublicProfile(user),
   };
 }
@@ -1858,6 +2147,7 @@ function rollLegendBoxReward(user: StoredUser): BoxOpenResult {
     user.roleCharacters[r].cards += 1;
   }
   if (adsTickets > 0) user.adsTickets += adsTickets;
+  const advancedRoleCard = applyAdvancedRoleCardDrop(user, 'LEGENDS');
   incrementTaskMetric(user, 'BOX_OPENED', 1);
 
   const avatarName = avatarAwarded
@@ -1868,6 +2158,11 @@ function rollLegendBoxReward(user: StoredUser): BoxOpenResult {
     `+${totalDiamondsReward} Diamond`,
     `+2 Kad (${roleCards.join(', ')})`,
   ];
+  if (advancedRoleCard) {
+    summaryParts.push(
+      `+1 Kad Advanced ${advancedRoleCard.roleName}${advancedRoleCard.isGuaranteed ? ' (Dijamin)' : ''}`,
+    );
+  }
   if (adsTickets > 0) summaryParts.push(`+${adsTickets} Tiket`);
   if (avatarName) summaryParts.push(`Avatar ${avatarName}`);
   if (avatarDuplicateBonusDiamonds > 0) summaryParts.push(`+${avatarDuplicateBonusDiamonds} DM (ganti pendua)`);
@@ -1890,6 +2185,7 @@ function rollLegendBoxReward(user: StoredUser): BoxOpenResult {
       adsTickets,
       roleCard: roleCards[0] ?? null,
       roleCards,
+      advancedRoleCard,
       avatarAwarded,
       avatarDuplicateBonusDiamonds,
     },
@@ -2397,20 +2693,42 @@ export function claimDiamondBonusTicket(
   };
 }
 
-// --- ROLE CHARACTERS UPGRADES ---
+// --- ROLE CHARACTERS UPGRADES (BASIC & ADVANCED) ---
+function getRoleUpgradeTarget(
+  user: StoredUser,
+  roleId: AnyRoleId,
+): { ok: true; state: RoleCharacterState; label: string } | { ok: false; status: number; error: string } {
+  if (ALL_BASIC_ROLES.includes(roleId as RoleId)) {
+    return { ok: true, state: user.roleCharacters[roleId as RoleId], label: roleId };
+  }
+  if (ALL_ADVANCED_ROLE_IDS.includes(roleId as AdvancedRoleId)) {
+    const advId = roleId as AdvancedRoleId;
+    const state = user.advancedRoleCharacters[advId];
+    if (!state || !state.unlocked) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Kad Peranan Lanjutan ini belum dimiliki. Buka Kotak Good atau Kotak Legends untuk mendapatkannya!',
+      };
+    }
+    return { ok: true, state, label: ADVANCED_ROLES_INFO[advId].name };
+  }
+  return { ok: false, status: 400, error: 'Role tidak sah atau belum dibuka.' };
+}
+
 export function upgradeRoleProbability(
   userId: string,
-  roleId: RoleId,
+  roleId: AnyRoleId,
   idempotencyKey?: string,
 ): { ok: true; user: StoredUser; newProbability: number; message: string } | { ok: false; status: number; error: string } {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
   if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
-  if (!ALL_BASIC_ROLES.includes(roleId)) {
-    return { ok: false, status: 400, error: 'Role tidak sah atau belum dibuka.' };
-  }
 
-  const state = user.roleCharacters[roleId];
+  const target = getRoleUpgradeTarget(user, roleId);
+  if (!target.ok) return target;
+  const { state, label } = target;
+
   const nextProb = getNextRoleProbability(state.probability, state.level);
   const starCost = getRoleProbabilityUpgradeStarCost(state.probability, state.level);
 
@@ -2439,7 +2757,7 @@ export function upgradeRoleProbability(
   logTx(
     user,
     'ROLE_PROB_UPGRADE',
-    `Menaik taraf kebarangkalian ${roleId} kepada ${nextProb}%.`,
+    `Menaik taraf kebarangkalian ${label} kepada ${nextProb}%.`,
     { stars: -starCost },
   );
   persistStore();
@@ -2448,23 +2766,23 @@ export function upgradeRoleProbability(
     ok: true,
     user,
     newProbability: nextProb,
-    message: `Peluang mendapatkan ${roleId} meningkat kepada ${nextProb}%!`,
+    message: `Peluang mendapatkan ${label} meningkat kepada ${nextProb}%!`,
   };
 }
 
 export function upgradeRoleLevel(
   userId: string,
-  roleId: RoleId,
+  roleId: AnyRoleId,
   idempotencyKey?: string,
 ): { ok: true; user: StoredUser; newLevel: RoleLevel; message: string } | { ok: false; status: number; error: string } {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
   if (!user) return { ok: false, status: 404, error: 'Akaun tidak ditemui.' };
-  if (!ALL_BASIC_ROLES.includes(roleId)) {
-    return { ok: false, status: 400, error: 'Role tidak sah atau belum dibuka.' };
-  }
 
-  const state = user.roleCharacters[roleId];
+  const target = getRoleUpgradeTarget(user, roleId);
+  if (!target.ok) return target;
+  const { state, label } = target;
+
   if (state.level === 3) {
     return { ok: false, status: 400, error: 'Role ini sudah berada pada Level maksimum (Level 3).' };
   }
@@ -2475,7 +2793,7 @@ export function upgradeRoleLevel(
     return {
       ok: false,
       status: 400,
-      error: `Kad ${roleId} tidak mencukupi (${state.cards}/${req.cardsRequired} kad).`,
+      error: `Kad ${label} tidak mencukupi (${state.cards}/${req.cardsRequired} kad).`,
     };
   }
   if (user.diamonds < req.diamondsRequired) {
@@ -2501,7 +2819,7 @@ export function upgradeRoleLevel(
   logTx(
     user,
     'ROLE_LEVEL_UPGRADE',
-    `Menaik taraf ${roleId} ke Level ${req.nextLevel} (-${req.cardsRequired} kad, -${req.diamondsRequired} Diamond).`,
+    `Menaik taraf ${label} ke Level ${req.nextLevel} (-${req.cardsRequired} kad, -${req.diamondsRequired} Diamond).`,
     { diamonds: -req.diamondsRequired },
   );
   persistStore();
@@ -2510,7 +2828,7 @@ export function upgradeRoleLevel(
     ok: true,
     user,
     newLevel: req.nextLevel,
-    message: `Tahniah! ${roleId} berjaya dinaik taraf ke Level ${req.nextLevel}! Had kebarangkalian baharu dibuka.`,
+    message: `Tahniah! ${label} berjaya dinaik taraf ke Level ${req.nextLevel}! Had kebarangkalian baharu dibuka.`,
   };
 }
 

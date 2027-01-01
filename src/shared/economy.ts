@@ -1,4 +1,4 @@
-import type { RoleId, ThemeId } from './types.ts';
+import type { AdvancedRoleId, RoleId, ThemeId } from './types.ts';
 
 export type CurrencyId = 'STAR' | 'DIAMOND' | 'ADS_TICKET';
 
@@ -43,6 +43,22 @@ export const ALL_BASIC_ROLES: RoleId[] = [
   'VILLAGER',
   'JOKER',
 ];
+
+export const FREE_ADVANCED_ROLES: AdvancedRoleId[] = ['GUARDIAN'];
+
+export const ALL_ADVANCED_ROLE_IDS: AdvancedRoleId[] = [
+  'GUARDIAN',
+  'DEVIL',
+  'COPIER',
+  'THIEF',
+  'JUDGE',
+  'ENVIOUS',
+];
+
+export const ADVANCED_ROLE_LOCKED_HINT_MS =
+  'Kad ini belum dimiliki. Buka Kotak Good atau Kotak Legends untuk mendapatkannya!';
+export const ADVANCED_ROLE_LOCKED_HINT_EN =
+  'This card is not owned yet. Open a Good Box or Legends Box to obtain it!';
 
 export function getNextRoleProbability(current: number, level: RoleLevel): number | null {
   const cap = ROLE_LEVEL_PROBABILITY_CAP[level];
@@ -105,6 +121,41 @@ export function getNormalizedRoleProbabilities(
   return result;
 }
 
+/**
+ * Mengira kebarangkalian sebenar yang dinormalkan (jumlah tepat 100%)
+ * untuk koleksi Advanced Role menggunakan rumus pemberat yang sama dengan Basic Role.
+ */
+export function getNormalizedAdvancedRoleProbabilities(
+  roleWeights: Record<AdvancedRoleId, { probability: number } | number>,
+  availableRoles: AdvancedRoleId[] = ALL_ADVANCED_ROLE_IDS,
+): Record<AdvancedRoleId, number> {
+  const result = {} as Record<AdvancedRoleId, number>;
+  for (const r of ALL_ADVANCED_ROLE_IDS) result[r] = 0;
+
+  const unique = [...new Set(availableRoles.filter((r) => ALL_ADVANCED_ROLE_IDS.includes(r)))];
+  if (unique.length === 0) return result;
+
+  const weights = unique.map((r) => {
+    const entry = roleWeights[r];
+    const val = typeof entry === 'number' ? entry : entry?.probability;
+    return Math.max(1, typeof val === 'number' && Number.isFinite(val) ? val : BASE_ROLE_PROBABILITY);
+  });
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+  let running = 0;
+  for (let i = 0; i < unique.length; i += 1) {
+    const r = unique[i];
+    if (i === unique.length - 1) {
+      result[r] = Math.max(0, Math.round((100 - running) * 10) / 10);
+    } else {
+      const pct = Math.round(((weights[i] / totalWeight) * 100) * 10) / 10;
+      result[r] = pct;
+      running += pct;
+    }
+  }
+  return result;
+}
+
 // --- PELAN STAR (MOD AKSES PROTOTAIP) ---
 export const STAR_PLAN_PRICE_LABEL = 'RM10 sekali bayar';
 export const STAR_PLAN_BENEFITS = {
@@ -115,6 +166,7 @@ export const STAR_PLAN_BENEFITS = {
   directionArrow: 3,
   wordClue: 3,
   roleCardsEach: 1, // Semua 6 Basic Roles
+  advancedRoleCardsEach: 1, // Buka kunci semua 6 Advanced Roles (1 salinan setiap satu, tiada pendua tambahan / naik taraf percuma)
   rareBoxClaims: 3,
   rareBoxResetHours: 1,
   goodBoxResetHours: 5,
@@ -416,6 +468,8 @@ export const GOOD_BOX_CONFIG = {
   diamondCostAfterFree: 100,
   adsRequiredAfterFree: 5,
   adsTicketCostAfterFree: 5,
+  advancedRoleCardChancePercent: 5,
+  advancedRoleGuaranteeEvery: 10,
 };
 
 export const LEGEND_BOX_CONFIG = {
@@ -431,6 +485,8 @@ export const LEGEND_BOX_CONFIG = {
   adsTicketAmount: 1,
   legendAvatarChancePercent: 5,
   duplicateAvatarBonusDiamonds: 100,
+  advancedRoleCardChancePercent: 10,
+  advancedRoleGuaranteeEvery: 5,
 };
 
 // --- HADIAH PERMULAAN ---

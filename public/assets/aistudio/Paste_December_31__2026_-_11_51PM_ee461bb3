@@ -1,0 +1,962 @@
+# MAJOR UPDATE — ADVANCED MODE
+## WEREWOLF: THE BROKEN ROLES
+### EXISTING PROJECT MODIFICATION — GOOGLE AI STUDIO
+
+You are modifying my existing application, **WEREWOLF: THE BROKEN ROLES**.
+
+I have provided the existing project ZIP. First, inspect the entire project structure, source code, frontend, backend, game engine, role system, account system, character system, assets and existing Offline Mode implementation.
+
+Your task is to upgrade the existing game by implementing a complete, playable **ADVANCED MODE**.
+
+This is an update to an existing application, NOT a request to create a new application from scratch.
+
+## CRITICAL PRESERVATION RULES
+
+1. Do not rebuild the application from scratch.
+2. Do not remove existing working features.
+3. Do not delete or reset user accounts.
+4. Do not reset Stars, achievements, levels, statistics, match history or other saved progress.
+5. Do not damage Basic Mode.
+6. Do not replace functioning game mechanics with visual placeholders.
+7. Keep existing authentication and account persistence working.
+8. Preserve the existing design identity and improve it where appropriate.
+9. Make all Advanced Mode mechanics functional in the actual game engine, including bots.
+10. Do not claim that a feature is complete unless it has actually been implemented and tested.
+
+Before making changes, inspect the existing code and identify the correct files and systems to modify.
+
+---
+
+# PART 1 — OFFLINE MODE STRUCTURE
+
+Under Offline Mode, players must have two choices:
+
+### BASIC MODE
+- Keep the existing Basic Mode.
+- Do not change its player settings or established mechanics.
+- Preserve its current functionality.
+
+### ADVANCED MODE
+Implement a new fully playable Advanced Mode.
+
+Advanced Mode must contain:
+- All six Basic Roles.
+- Additional Advanced Roles selected by the player.
+- Advanced-specific role mechanics.
+- The same general gameplay flow as Basic Mode.
+- The same difficulty settings as Basic Mode.
+
+Online Mode remains locked and labelled:
+
+**COMING SOON**
+
+---
+
+# PART 2 — ADVANCED MODE GAME SETTINGS
+
+When the player opens Advanced Mode, show a game configuration screen.
+
+The configuration screen must retain the same general design and settings structure as Basic Mode.
+
+## A. PLAYER COUNT
+
+Total players must be configurable from:
+
+- Minimum: 12 players.
+- Maximum: 20 players.
+
+IMPORTANT: Total players includes the human player.
+
+Examples:
+- 12 players = 1 human + 11 bots.
+- 15 players = 1 human + 14 bots.
+- 20 players = 1 human + 19 bots.
+
+All remaining players must be bots.
+
+The player must not be able to start a game with fewer than 12 or more than 20 total players.
+
+## B. ADVANCED ROLE SELECTION
+
+Display all six Advanced Roles:
+
+1. Guardian
+2. Devil
+3. Copier
+4. The Thief
+5. The Judge
+6. The Envious
+
+Rules:
+- The six Basic Roles are always included.
+- The player must select at least ONE Advanced Role.
+- The player may select TWO, THREE, FOUR, FIVE or ALL SIX Advanced Roles.
+- The player cannot select the same role twice.
+- All selected roles must be included in the match.
+- Unselected Advanced Roles must not appear in that match.
+- The game cannot start without at least one selected Advanced Role.
+
+Show a clear selection counter, for example:
+- 0/6 selected.
+- 1/6 selected.
+- 3/6 selected.
+- 6/6 selected.
+
+Each role selection card must display:
+- Character illustration.
+- Role name.
+- Team.
+- Short ability description.
+- A button or selectable state to choose or deselect the role.
+
+## C. EXTRA PLAYER SLOTS
+
+The six Basic Roles and selected Advanced Roles must be assigned first.
+
+Every remaining player slot must be filled with a Villager.
+
+For example:
+
+12 total players, with one Advanced Role selected:
+- 6 Basic Roles.
+- 1 selected Advanced Role.
+- 5 additional Villagers.
+
+12 total players, with all six Advanced Roles selected:
+- 6 Basic Roles.
+- 6 Advanced Roles.
+- No additional Villagers.
+
+20 total players, with two Advanced Roles selected:
+- 6 Basic Roles.
+- 2 Advanced Roles.
+- 12 additional Villagers.
+
+Never leave an empty player slot.
+
+Never create duplicate unique roles.
+
+Villager is the only role that can have multiple copies.
+
+## D. DIFFICULTY SETTINGS
+
+Keep the existing difficulty selection from Basic Mode.
+
+EASY:
+- Bots make weaker decisions.
+- Bots sometimes make mistakes.
+- Their role abilities are used less strategically.
+
+NORMAL:
+- Balanced bot behaviour.
+- Reasonable decisions and ability usage.
+
+HARD:
+- Highly challenging bots.
+- More strategic ability usage.
+- Still possible for the human player to win.
+
+The difficulty setting must affect all bots in Advanced Mode.
+
+Do not remove the difficulty setting.
+
+## E. OTHER SETTINGS
+
+Keep existing game configuration options such as:
+- Background theme.
+- Music and audio.
+- Visual settings.
+- Other existing gameplay preferences.
+
+Do not remove existing settings just because Advanced Mode is being added.
+
+---
+
+# PART 3 — ROLE DISTRIBUTION AND FAIR RANDOMNESS
+
+THIS SECTION IS EXTREMELY IMPORTANT.
+
+I want the role given to the human player to be random and fair.
+
+Do not repeatedly give the human player the same role.
+
+Do not use historical role frequency or previous matches to influence the next role assignment.
+
+## EQUAL PROBABILITY REQUIREMENT
+
+Every distinct role type included in the current match must have the SAME probability of being assigned to the human player at the beginning of the match.
+
+For example:
+
+If a match contains:
+- Killer
+- Doctor
+- Detective
+- Seer
+- Villager
+- Joker
+- Guardian
+- Devil
+- Copier
+- The Thief
+- The Judge
+- The Envious
+
+There are 12 distinct role types.
+
+Each role type must have a 1/12 probability of being assigned to the human player.
+
+IMPORTANT:
+Villager may have multiple copies because extra player slots are filled with Villagers. However, the number of Villager copies must NOT artificially increase the human player's probability of receiving Villager.
+
+Use uniform random selection among distinct role types, not weighted selection based on the number of copies.
+
+After assigning the human player's initial role, distribute all remaining role instances among bots randomly while ensuring:
+- Every required role is assigned.
+- No unique role is duplicated.
+- All remaining slots are filled.
+- The total player count is correct.
+- Every player's role is stored correctly.
+
+The random selection must be fair and independent for every new match.
+
+Do not use the previous match's role distribution as a weight.
+
+The human player's initial role must be privately revealed.
+
+Bots must not know the human player's role unless their own role mechanics legitimately reveal relevant information.
+
+---
+
+# PART 4 — BASIC ROLES IN ADVANCED MODE
+
+All six Basic Roles must remain available.
+
+Their rules in Advanced Mode must follow the exact specifications below.
+
+## 1. VILLAGER
+
+Team: GOOD
+
+- Has no special night ability.
+- Participates in voting.
+- Can observe the players.
+- Can suspect other players.
+- Must help identify Evil players through discussion and voting.
+
+Additional Villagers created to fill empty player slots use the same mechanics.
+
+## 2. DETECTIVE
+
+Team: GOOD
+
+- Selects one player to shoot during the night.
+- Detective does not know the target's role or team.
+- Detective can accidentally shoot a Good player, Neutral player or Evil player.
+- If Detective shoots Killer, Good Team wins immediately.
+- Detective participates in voting while alive.
+- Detective's shooting ability is blocked by Guardian protection.
+
+GUARDIAN INTERACTION:
+If Detective shoots a player protected by Guardian:
+- The protected player survives.
+- The shot must not eliminate the protected player.
+
+If Detective dies during the night:
+- Voting begins the following morning.
+- All remaining night actions must finish before morning and voting begin.
+
+## 3. DOCTOR
+
+Team: GOOD
+
+- Selects one player to save from Killer's attack.
+- Doctor acts immediately after Killer and before Detective.
+- Doctor can use the healing ability repeatedly.
+- Doctor can heal themselves only ONCE per match.
+- Once the self-heal is used, self-healing is permanently unavailable.
+
+Important:
+Doctor can only protect against attacks that happen before Doctor's turn.
+
+Doctor cannot save a player from Detective's later action during the same night.
+
+## 4. KILLER
+
+Team: EVIL
+
+- Selects one player to kill every night.
+- If Doctor saves the selected target, that target survives.
+- Killer does not know other players' roles.
+- Killer may accidentally kill another Evil player.
+- Killer may also accidentally kill a Good or Neutral player.
+- Killer's attack is blocked by Guardian protection.
+
+Do not automatically prevent Killer from selecting another Evil player.
+
+## 5. SEER
+
+Team: GOOD
+
+Seer has a prediction ability.
+
+At night:
+1. Seer may choose whether to make a prediction.
+2. If Seer declines, the game proceeds to the next role.
+3. If Seer accepts, Seer selects one player.
+4. Seer must predict whether that player belongs to the EVIL TEAM or NEUTRAL TEAM.
+
+Seer can only predict:
+- EVIL.
+- NEUTRAL.
+
+Seer does not predict Good Team.
+
+CORRECT PREDICTION:
+- The selected player dies.
+- Seer remains alive.
+- Seer retains the ability for future nights.
+
+INCORRECT PREDICTION:
+- Seer dies.
+
+CRITICAL GUARDIAN INTERACTION:
+
+If the selected player is currently protected by Guardian:
+- The selected player survives.
+- Seer survives.
+- This applies whether Seer's prediction was correct OR incorrect.
+- Guardian protection blocks the consequence of the prediction.
+- A protected target must not die because of Seer's prediction.
+- Seer must not die because of an incorrect prediction against a protected target.
+
+This special protection only applies when the target is actually protected by Guardian at that moment.
+
+Do not interpret Guardian protection as making a correct prediction incorrect.
+
+## 6. JOKER
+
+Team: NEUTRAL
+
+Joker has no night ability.
+
+Joker can win individually in either of these situations:
+- Detective shoots Joker.
+- Joker receives the highest number of votes and is eliminated through voting.
+
+Joker must use strategy and deception to encourage other players to target them.
+
+Joker does not need to eliminate anyone.
+
+Joker's victory is individual, not a team victory.
+
+Preserve all existing Basic Mode Joker mechanics unless they conflict with the exact rules above.
+
+---
+
+# PART 5 — ADVANCED ROLES
+
+Implement all six Advanced Roles.
+
+Their mechanics must be functional, not merely displayed in the interface.
+
+## 7. GUARDIAN
+
+Team: GOOD
+
+Guardian protects one player every night.
+
+Abilities:
+1. Guardian acts before Killer.
+2. Guardian selects one living player.
+3. The selected player is protected until the end of that night.
+4. Guardian must choose a different player on the following night.
+5. Guardian cannot protect themselves.
+
+Guardian protection blocks:
+- Killer's attack.
+- Detective's shot.
+- Seer's prediction consequence.
+
+SPECIAL INTERACTION WITH DEVIL:
+
+If Guardian selects a player and Devil selects that same player during the same night:
+- The player becomes Devil's Shadow Bond target.
+- The player is disconnected from Guardian's protection.
+- Guardian loses that protection target for that night.
+- Guardian must choose a new player on the following night.
+- The player is now under Devil's Shadow Bond.
+
+GUARDIAN DEATH:
+If Guardian dies:
+- The protection immediately disappears.
+- The protected player loses Guardian's protection.
+- The protected player is no longer safe from subsequent attacks.
+- Do not kill the protected player automatically merely because Guardian died.
+
+Guardian cannot protect themselves.
+
+## 8. DEVIL
+
+Team: EVIL
+
+Devil has a special ability involving a chosen victim.
+
+Abilities:
+1. Devil acts after Guardian and before Killer.
+2. Devil selects one living player.
+3. The selected player becomes Devil's victim through Shadow Bond.
+4. The selected player continues playing normally.
+5. If the selected player dies, Devil remains alive.
+6. If Devil dies, the selected player also dies.
+7. Devil may change the selected player on a later night.
+
+GUARDIAN INTERACTION:
+
+If Devil selects the same player Guardian protects:
+- The player becomes Devil's victim.
+- The Guardian connection is broken.
+- The player is no longer protected by Guardian.
+- Guardian has nobody to protect that night.
+
+SPECIAL EXCEPTION:
+
+If Devil's selected victim directly kills Devil:
+- Devil dies.
+- The victim survives.
+- Do not trigger the normal Shadow Bond death consequence against that victim.
+
+Example:
+Devil selects Detective as its victim.
+Detective shoots Devil.
+Devil dies, but Detective survives.
+
+Implement death-resolution logic carefully to prevent:
+- Infinite death loops.
+- Duplicate deaths.
+- Incorrectly killing the player who directly killed Devil.
+- Incorrectly keeping the bond after it has been broken.
+
+## 9. COPIER
+
+Team: NEUTRAL
+
+Copier chooses one player on the first night.
+
+Rules:
+1. Copier selects exactly one player.
+2. The selected player is permanent.
+3. Copier cannot change the target later.
+4. Copier follows the selected player's team's final victory or defeat.
+5. Copier's outcome is individual.
+6. Copier also follows the selected player's death.
+
+TEAM VICTORY INTERACTION:
+
+Example:
+- Copier selects a Good Team player.
+- Good Team reaches its normal victory condition.
+- Copier claims the victory individually.
+- Good Team loses its team victory.
+- Copier wins alone.
+
+If the selected player's team loses:
+- Copier loses too.
+
+JOKER INTERACTION:
+Joker must not automatically receive a shared victory just because Copier wins.
+
+Copier's victory is individual according to the copied player's outcome.
+
+DEATH INTERACTION:
+If the selected player dies:
+- Copier dies at the same time.
+- Record the deaths correctly.
+- Do not cause repeated or infinite death processing.
+
+Copier must count as a living player for Evil Team victory-threshold calculations, according to the existing Advanced Mode rules.
+
+## 10. THE THIEF
+
+Team: TEMPORARY
+
+The Thief steals another player's role at the beginning of the game.
+
+The Thief acts first on the first night.
+
+Rules:
+1. The Thief selects one player.
+2. If the selected player has a special role other than Villager:
+   - The Thief becomes that role.
+   - The selected player loses the original role's abilities.
+   - The selected player becomes Villager.
+3. The Thief inherits the selected role's team and victory condition.
+4. The Thief retains the stolen role until the game ends.
+5. The Thief no longer acts as The Thief on subsequent nights.
+6. The Thief uses its stealing ability once and then uses the stolen role's ability according to that role's normal schedule.
+
+Example:
+- The Thief selects Seer.
+- The Thief becomes Seer.
+- The original Seer becomes Villager.
+- The Thief can now use Seer's prediction ability.
+- If Good Team wins, the transformed Thief wins as Good Team.
+
+The Thief therefore has:
+- One use of the stealing ability.
+- Access to the stolen role's ability afterwards.
+
+SPECIAL VILLAGER INTERACTION:
+
+If The Thief selects a Villager:
+- The original Thief becomes Villager.
+- The original Villager becomes The Thief.
+- The two players exchange their role identities.
+- The original Villager now performs the stealing role's normal first-night action.
+- Do not duplicate The Thief.
+- Do not leave two players with the same unique role.
+
+The role transformation must be correctly reflected in:
+- Role name.
+- Team affiliation.
+- Night action schedule.
+- Ability availability.
+- Victory conditions.
+- Private role display.
+
+The Thief must not retain its old role abilities after successfully stealing another role.
+
+## 11. THE JUDGE
+
+Team: GOOD
+
+Judge has no night ability.
+
+Judge takes over the voting system when Detective is dead.
+
+Rules:
+1. Judge becomes available when Detective has been eliminated.
+2. Judge acts during the voting phase.
+3. Judge can choose whether to use the special judging ability.
+4. If Judge declines, normal voting proceeds.
+5. When Judge uses the special ability, Judge selects one player.
+6. Valid targets for a correct judgment are:
+   - Evil players.
+   - Copier.
+7. If Judge selects a valid Evil player or Copier:
+   - The selected player dies immediately.
+   - Judge survives.
+8. Judge can eliminate the selected valid target even if that player received very few votes or zero votes.
+
+WRONG JUDGMENT:
+- If Judge selects an invalid target, Judge dies.
+- Do not eliminate the incorrectly selected target through the special judging ability.
+
+JOKER SPECIAL INTERACTION:
+- If Judge selects Joker, Joker wins individually.
+- The game ends immediately.
+- Do not treat Joker as an ordinary wrong judgment.
+- Apply Joker's special victory rule.
+
+TIE VOTING:
+If normal voting produces a tie for the highest number of votes:
+- Judge chooses which tied candidate is eliminated.
+- The selected candidate is eliminated.
+- Judge does not die from this tie-breaking decision.
+- This tie-breaking decision is made on behalf of the voting process, not as Judge's special judgment.
+
+If Judge declines the special ability:
+- Normal voting continues.
+- Judge does not participate in normal voting.
+
+Do not activate Judge while Detective is alive.
+
+Do not allow Judge to use multiple special judgments in the same voting phase.
+
+## 12. THE ENVIOUS
+
+Team: SHIFTING TEAM
+
+The Envious has two states:
+
+1. ENVIOUS STATE — EVIL TEAM.
+2. LOVING STATE — GOOD TEAM.
+
+Starting state:
+- The Envious starts in Envious State.
+
+Mechanics:
+1. While in Envious State, the Envious must spend three nights in that state.
+2. After completing three nights, the Envious can select one living player.
+3. The player can belong to any team.
+4. The selected player becomes the Envious's loved player.
+5. The Envious changes into Loving State.
+6. While in Loving State, the Envious belongs to Good Team.
+7. If the loved player dies for any reason, the Envious returns to Envious State.
+8. This includes death from night attacks, Detective, Seer, voting or other valid elimination mechanics.
+9. The Envious may repeat this process until the match ends or the Envious dies.
+10. The Envious's final state determines its team for victory purposes.
+
+Important:
+- Do not allow selection of dead players.
+- Do not allow multiple loved players simultaneously.
+- Track the three-night requirement correctly.
+- Update team affiliation immediately when the state changes.
+- Do not allow the Envious to keep a dead loved player.
+
+---
+
+# PART 6 — ADVANCED NIGHT ORDER
+
+Implement the following exact Advanced Mode night sequence:
+
+1. The Thief — first night only.
+2. Guardian.
+3. Devil.
+4. Killer.
+5. Doctor.
+6. Detective.
+7. Seer.
+8. Copier — first night only.
+9. Morning results.
+
+IMPORTANT:
+- The Thief acts only on the first night.
+- Copier chooses its target only on the first night.
+- Guardian, Devil, Killer, Doctor, Detective and Seer follow their respective mechanics.
+- Joker has no night action.
+- Villager has no night action.
+- Judge only acts during voting after Detective has died.
+
+If a selected Advanced Role is not included in the match, skip its action.
+
+If a player is dead, they cannot act.
+
+If The Thief transforms into another role, update the action schedule correctly.
+
+The game engine must not accidentally allow the original role and the transformed role to act as two separate players.
+
+The order must be enforced by the actual game engine, not just displayed visually.
+
+---
+
+# PART 7 — MORNING RESULTS AND VOTING
+
+The morning phase begins only after all required night actions have been processed.
+
+The game must:
+- Resolve protection.
+- Resolve attacks.
+- Resolve death effects.
+- Resolve Shadow Bond.
+- Resolve Copier's death connection.
+- Resolve Envious state changes.
+- Check immediate victory conditions.
+- Announce the results.
+
+Do not publicly reveal hidden role identities unless an existing game rule explicitly requires it.
+
+VOTING:
+- All eligible living players participate in normal voting except Judge when Judge chooses to use the special judgment ability.
+- If Detective is alive, follow the existing rule that voting is not available.
+- If Detective is dead, voting begins the following morning.
+- If there is a tie, use the Judge tie-breaking rule if Judge is alive.
+- If Judge is unavailable, follow the existing tie rule from Basic Mode.
+- Eliminated players cannot vote or use abilities.
+
+The game must never start voting before the night's role actions and results are finished.
+
+---
+
+# PART 8 — BOT SYSTEM
+
+All Advanced Roles must work for bots as well as the human player.
+
+Bots are pre-programmed decision systems.
+
+Do not require an external generative AI service for bot decision-making.
+
+Bots must:
+- Follow their assigned role.
+- Follow the exact night order.
+- Respect role restrictions.
+- Use their abilities correctly.
+- Keep secret information private.
+- Never act after death.
+- Make decisions based on the selected difficulty.
+
+EASY:
+- More mistakes.
+- Less strategic choices.
+- Weaker voting and targeting.
+
+NORMAL:
+- Balanced decisions.
+- Reasonable role ability usage.
+
+HARD:
+- Highly strategic choices.
+- More effective role usage.
+- Still beatable.
+
+Bots must not automatically know every hidden role.
+
+Only roles with legitimate information abilities may receive that information.
+
+Bot decisions should not happen unrealistically instantly. Keep the existing bot timing and improve it if necessary.
+
+---
+
+# PART 9 — CHARACTER ROLES COLLECTION
+
+There is an existing Character Roles section in the application.
+
+Add all six Advanced Role characters to that section:
+
+1. Guardian
+2. Devil
+3. Copier
+4. The Thief
+5. The Judge
+6. The Envious
+
+Create a distinct original character illustration for EACH Advanced Role.
+
+IMAGE REQUIREMENTS:
+- Each character must have its own unique artwork.
+- Do not reuse the same illustration for multiple characters.
+- Match the existing visual style of the Basic Role character collection.
+- Make the characters visually recognisable.
+- Use appropriate visual themes for each role.
+- Ensure images fit the existing character card layout.
+- Store the image assets properly in the project.
+- Do not use broken image links or temporary external image URLs.
+
+Suggested visual direction:
+- Guardian: protective, mystical, noble guardian character.
+- Devil: dark, sinister supernatural character.
+- Copier: mysterious character associated with imitation and reflection.
+- The Thief: stealthy character associated with stealing identities.
+- The Judge: authoritative character with judicial symbolism.
+- The Envious: mysterious character associated with jealousy and shifting emotions.
+
+## CHARACTER UPGRADE RESTRICTION
+
+The six Advanced Role characters must be VIEW-ONLY.
+
+The player can:
+- See the character.
+- Open the character details.
+- Read the role description.
+- View the character illustration.
+
+The player CANNOT:
+- Upgrade the character.
+- Level up the character.
+- Buy character upgrades.
+- Spend Stars or currency on the character.
+- Interact with upgrade controls.
+- Increase character statistics.
+
+Do not implement functional upgrade buttons for these six characters.
+
+If the existing character system has upgrade buttons or level controls:
+- Hide or disable those controls for Advanced Role characters only.
+- Do not disable existing upgrade functionality for Basic Role characters.
+
+Display the following exact text on every Advanced Role character card and its detail screen:
+
+**TUNGGU PERASMIAN OWNER**
+
+This label must be clearly visible.
+
+Do not replace it with COMING SOON.
+
+Do not allow the user to upgrade these characters until the owner officially releases that feature.
+
+---
+
+# PART 10 — ADVANCED ROLE GUIDEBOOK
+
+Update the existing in-game guidebook.
+
+Add a dedicated section titled:
+
+**ADVANCED ROLES GUIDE**
+
+Include all six Advanced Roles.
+
+For each role, explain:
+- Role name.
+- Team.
+- Night action or voting action.
+- Special abilities.
+- Restrictions.
+- Interactions with other roles.
+- Victory conditions.
+
+Use simple, clear Malay or the application's existing language settings.
+
+The guidebook must be accessible:
+- Before starting a match.
+- During gameplay through the existing guidebook icon.
+
+Do not remove the Basic Roles guidebook.
+
+---
+
+# PART 11 — GAME STATE AND DATA INTEGRITY
+
+Use a reliable central game-state and role-resolution system.
+
+Track all relevant information.
+
+Examples:
+- Current player count.
+- All assigned roles.
+- Selected Advanced Roles.
+- Player teams.
+- Player alive/dead status.
+- Guardian's previous protection target.
+- Guardian's current protection target.
+- Devil's current Shadow Bond target.
+- Copier's permanent target.
+- The Thief's stolen role.
+- The Thief's transformation status.
+- Judge's availability and action usage.
+- Envious's current state.
+- Envious's night counter.
+- Envious's loved player.
+- Doctor's self-heal usage.
+- Current night action.
+- Current game phase.
+- Voting results.
+- Victory and defeat results.
+
+Use a central death-resolution mechanism to prevent:
+- Duplicate deaths.
+- Infinite death loops.
+- Incorrect Shadow Bond effects.
+- Incorrect Copier death effects.
+- Incorrect Envious state changes.
+- Incorrect protection outcomes.
+- Incorrect role transformations.
+
+Ensure that all actions are resolved exactly once.
+
+Preserve account-level progress and match history.
+
+---
+
+# PART 12 — TESTING AND VERIFICATION
+
+After implementing the update, test the complete game.
+
+## Player settings
+1. Minimum 12 players.
+2. Maximum 20 players.
+3. Invalid player counts are rejected.
+4. At least one Advanced Role must be selected.
+5. All six Advanced Roles can be selected together.
+6. Extra slots are filled with Villagers.
+7. All bots receive valid roles.
+
+## Random role assignment
+8. Human player can receive any available role.
+9. All distinct role types have equal initial assignment probability.
+10. Multiple Villager copies do not increase Villager's probability.
+11. Previous match history does not affect role assignment.
+12. No unique role is duplicated.
+
+## Guardian and other roles
+13. Guardian blocks Killer.
+14. Guardian blocks Detective.
+15. Guardian blocks Seer's correct prediction.
+16. Guardian blocks Seer's incorrect prediction consequence.
+17. Guardian and Devil selecting the same player breaks Guardian's protection.
+18. Guardian dying removes protection without automatically killing the protected player.
+
+## Devil
+19. Devil's target dies while Devil survives.
+20. Devil dies and the bonded target also dies.
+21. The bonded player directly kills Devil and survives.
+
+## Copier
+22. Copier correctly follows a Good Team outcome.
+23. Copier correctly follows an Evil Team outcome.
+24. Copier follows its target's death.
+25. Copier does not award an unintended shared Joker victory.
+
+## The Thief
+26. Thief steals a special role.
+27. Original role owner becomes Villager.
+28. Thief inherits the stolen role's team and ability.
+29. Thief steals Villager and the two roles exchange correctly.
+30. Thief cannot steal twice.
+
+## Judge
+31. Judge becomes active after Detective dies.
+32. Judge can decline to judge.
+33. Judge correctly eliminates Evil.
+34. Judge correctly eliminates Copier.
+35. Judge dies after an incorrect judgment.
+36. Judge choosing Joker triggers Joker's individual victory.
+37. Judge resolves a tie without dying.
+
+## Envious
+38. Envious starts in Envious State.
+39. Envious can select a loved player after three nights.
+40. Envious changes to Loving State.
+41. Envious returns to Envious State when the loved player dies.
+42. Final state determines Envious's team outcome.
+
+## Character Roles
+43. All six Advanced character illustrations display correctly.
+44. Each character has unique artwork.
+45. Every card displays TUNGGU PERASMIAN OWNER.
+46. Advanced characters cannot be upgraded.
+47. Basic character upgrades still work as before.
+
+## Overall
+48. Basic Mode still works.
+49. Advanced Mode works with all three difficulty settings.
+50. Account progress is preserved.
+51. Game can complete normally without getting stuck.
+52. No role acts twice in the same phase.
+53. All win and loss conditions are resolved correctly.
+
+Fix all discovered bugs before declaring the update complete.
+
+---
+
+# FINAL DELIVERY REQUIREMENTS
+
+The finished application must have:
+
+- A working Basic Mode.
+- A working Advanced Mode.
+- Player configuration from 12 to 20 total players.
+- Advanced Role selection with at least one required selection.
+- All six Advanced Roles implemented.
+- Equal initial role probability for the human player across distinct active role types.
+- Additional Villagers filling all unused slots.
+- All Advanced Role mechanics working for bots and humans.
+- Existing difficulty settings.
+- Six original Advanced Role character illustrations.
+- View-only Advanced Role characters in Character Roles.
+- The exact label TUNGGU PERASMIAN OWNER.
+- No Advanced character upgrades.
+- Preserved accounts and player progress.
+
+Do not stop after creating the interface.
+
+Implement the actual game engine, role logic, bot behaviour, data handling and user interface.
+
+Finally, provide a concise report of:
+1. Files modified.
+2. New files and image assets created.
+3. Features successfully implemented.
+4. Tests performed.
+5. Any remaining limitations or unresolved bugs.
+
+The result must be a fully playable Advanced Mode integrated into the existing WEREWOLF: THE BROKEN ROLES application.

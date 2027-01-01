@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { ALL_BASIC_ROLES } from '../src/shared/economy.ts';
+import { roleLabel } from '../src/shared/i18n.ts';
 import {
   BOTS_ROOM_MAX_HUMANS,
   BOTS_ROOM_MIN_BOTS,
@@ -1296,34 +1297,37 @@ function advanceOnlineNightTurn(room: OnlineRoom): void {
 
 function checkWinnerCondition(room: OnlineRoom): { winner: WinnerOutcome; reason: string } | null {
   const living = getLivingSeats(room);
-  const livingKillers = getLivingKillers(room);
-  const livingNonKillers = living.filter((s) => s.role !== 'PEMBUNUH');
+  const livingEvil = living.filter((s) => s.team === 'EVIL');
 
-  if (livingKillers.length === 0) {
+  if (livingEvil.length === 0) {
     return {
       winner: 'GOOD',
       reason:
         room.gameMode === 'CRAZY'
           ? 'Kedua-dua Pembunuh dalam Mod Crazy telah berjaya disingkirkan!'
-          : 'Pembunuh telah berjaya disingkirkan dari kampung!',
+          : 'Semua pemain Evil Team telah berjaya disingkirkan dari kampung!',
     };
   }
 
-  if (room.gameMode === 'NORMAL') {
-    if (living.length <= 3) {
-      return {
-        winner: 'EVIL',
-        reason: `Hanya tinggal ${living.length} pemain hidup termasuk Pembunuh (${livingKillers[0].name}).`,
-      };
-    }
-  } else {
-    // CRAZY mode (2 Killers): Evil wins if non-Killers cannot outnumber Killers
-    if (livingNonKillers.length <= livingKillers.length) {
-      return {
-        winner: 'EVIL',
-        reason: `Evil Team menguasai kampung (${livingKillers.length} Pembunuh berbanding ${livingNonKillers.length} pemain lain yang masih hidup).`,
-      };
-    }
+  const totalAlive = living.length;
+  const evilNames = livingEvil.map((s) => s.name).join(', ');
+  if (livingEvil.length === 2 && totalAlive <= 4) {
+    return {
+      winner: 'EVIL',
+      reason: `Evil Team menang! Hanya tinggal ${totalAlive} pemain hidup termasuk 2 Evil Team (${evilNames}).`,
+    };
+  }
+  if (livingEvil.length === 1 && totalAlive <= 3) {
+    return {
+      winner: 'EVIL',
+      reason: `Evil Team menang! Hanya tinggal ${totalAlive} pemain hidup termasuk 1 Evil Team (${evilNames}).`,
+    };
+  }
+  if (livingEvil.length >= 3 && totalAlive <= livingEvil.length + 2) {
+    return {
+      winner: 'EVIL',
+      reason: `Evil Team menang! Hanya tinggal ${totalAlive} pemain hidup termasuk ${livingEvil.length} Evil Team (${evilNames}).`,
+    };
   }
 
   return null;
@@ -1361,7 +1365,7 @@ function finalizeOnlineGame(
     const saved = recordOnlineGameOutcome(seat.userId, {
       matchId,
       won: userWon,
-      winningTeam: winner,
+      winningTeam: winner === 'COPIER' ? 'JOKER' : winner,
     });
 
     room.resultsByUserId[seat.userId] = {
@@ -1406,188 +1410,191 @@ function resolveOnlineNightPhase(room: OnlineRoom): void {
   const saveTarget = aliveStart.has('DOKTOR') ? getSeatById(room, room.pendingNight.doctorTargetId) : null;
   const saved = Boolean(attackTarget && saveTarget && attackTarget.id === saveTarget.id);
 
-  // 1. PEMBUNUH report
+  // 1. KILLER report (role-vs-role only)
   if (!aliveStart.has('PEMBUNUH')) {
     reports.push({
       role: 'PEMBUNUH',
       displayLabel: 'KILLER',
-      malayName: 'Pembunuh',
+      malayName: 'Killer',
       acted: false,
       eliminatedBefore: true,
       outcomeKind: 'ELIMINATED',
       statusLabel: 'DAH MATI',
-      summaryText: 'Pembunuh tidak bertindak kerana telah tersingkir.',
+      summaryText: 'Killer tidak bertindak kerana telah tersingkir.',
     });
   } else if (attackTarget && attackTarget.alive) {
+    const victimRole = roleLabel(attackTarget.role ?? 'VILLAGER', 'ms');
     if (saved) {
       reports.push({
         role: 'PEMBUNUH',
         displayLabel: 'KILLER',
-        malayName: 'Pembunuh',
+        malayName: 'Killer',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'SAVED',
-        statusLabel: 'Dihalang Doktor',
-        summaryText: `Pembunuh memilih ${attackTarget.name}, tetapi serangan berjaya dihalang Doktor!`,
+        statusLabel: 'Dihalang Doctor',
+        summaryText: `Killer menyerang ${victimRole}, tetapi serangan berjaya dihalang Doctor!`,
       });
     } else {
       attackTarget.alive = false;
       attackTarget.eliminatedAtRound = room.round;
-      attackTarget.eliminatedReason = 'Diserang oleh Pembunuh pada waktu malam';
+      attackTarget.eliminatedReason = 'Dibunuh oleh Killer pada waktu malam';
       reports.push({
         role: 'PEMBUNUH',
         displayLabel: 'KILLER',
-        malayName: 'Pembunuh',
+        malayName: 'Killer',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'ACTION',
         statusLabel: 'Menyerang',
-        summaryText: `Pembunuh menyerang ${attackTarget.name}. ${attackTarget.name} telah tersingkir!`,
+        summaryText: `Killer telah membunuh ${victimRole}.`,
       });
     }
   } else {
     reports.push({
       role: 'PEMBUNUH',
       displayLabel: 'KILLER',
-      malayName: 'Pembunuh',
+      malayName: 'Killer',
       acted: false,
       eliminatedBefore: false,
       outcomeKind: 'NO_ACTION',
       statusLabel: 'Tiada Tindakan',
-      summaryText: 'Pembunuh tidak membuat serangan malam ini.',
+      summaryText: 'Killer tidak membuat serangan malam ini.',
     });
   }
 
-  // 2. DOKTOR report
+  // 2. DOCTOR report (role-vs-role only)
   if (!aliveStart.has('DOKTOR')) {
     reports.push({
       role: 'DOKTOR',
       displayLabel: 'DOCTOR',
-      malayName: 'Doktor',
+      malayName: 'Doctor',
       acted: false,
       eliminatedBefore: true,
       outcomeKind: 'ELIMINATED',
       statusLabel: 'DAH MATI',
-      summaryText: 'Doktor tidak bertindak kerana telah tersingkir.',
+      summaryText: 'Doctor tidak bertindak kerana telah tersingkir.',
     });
   } else if (saveTarget) {
+    const savedRole = roleLabel(saveTarget.role ?? 'VILLAGER', 'ms');
     reports.push({
       role: 'DOKTOR',
       displayLabel: 'DOCTOR',
-      malayName: 'Doktor',
+      malayName: 'Doctor',
       acted: true,
       eliminatedBefore: false,
       outcomeKind: saved ? 'SAVED' : 'ACTION',
       statusLabel: saved ? 'Berjaya Selamatkan' : 'Melindungi',
       summaryText: saved
-        ? `Doktor berjaya menyelamatkan ${saveTarget.name} malam ini!`
-        : `Doktor melindungi ${saveTarget.name} malam ini.`,
+        ? `Doctor berjaya menyelamatkan ${savedRole} malam ini!`
+        : `Doctor melindungi ${savedRole} malam ini.`,
     });
   } else {
     reports.push({
       role: 'DOKTOR',
       displayLabel: 'DOCTOR',
-      malayName: 'Doktor',
+      malayName: 'Doctor',
       acted: false,
       eliminatedBefore: false,
       outcomeKind: 'NO_ACTION',
       statusLabel: 'Tiada Tindakan',
-      summaryText: 'Doktor tidak menyelamatkan sesiapa malam ini.',
+      summaryText: 'Doctor tidak menyelamatkan sesiapa malam ini.',
     });
   }
 
-  // 3. DETEKTIF report
+  // 3. DETECTIVE report (role-vs-role only)
   let jokerShotWin: { winner: WinnerOutcome; reason: string } | null = null;
   const shootTarget = aliveStart.has('DETEKTIF') ? getSeatById(room, room.pendingNight.detectiveTargetId) : null;
   if (!aliveStart.has('DETEKTIF')) {
     reports.push({
       role: 'DETEKTIF',
       displayLabel: 'DETECTIVE',
-      malayName: 'Detektif',
+      malayName: 'Detective',
       acted: false,
       eliminatedBefore: true,
       outcomeKind: 'ELIMINATED',
       statusLabel: 'DAH MATI',
-      summaryText: 'Detektif tidak bertindak kerana telah tersingkir.',
+      summaryText: 'Detective tidak bertindak kerana telah tersingkir.',
     });
   } else if (shootTarget) {
+    const targetRole = roleLabel(shootTarget.role ?? 'VILLAGER', 'ms');
     if (shootTarget.role === 'PEMBUNUH') {
       shootTarget.alive = false;
       shootTarget.eliminatedAtRound = room.round;
-      shootTarget.eliminatedReason = 'Ditembak oleh Detektif';
+      shootTarget.eliminatedReason = 'Ditembak oleh Detective';
       const remaining = getLivingKillers(room).length;
       reports.push({
         role: 'DETEKTIF',
         displayLabel: 'DETECTIVE',
-        malayName: 'Detektif',
+        malayName: 'Detective',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'SUCCESS',
         statusLabel: 'Tepat Sasaran',
         summaryText:
           remaining > 0
-            ? `Detektif menembak tepat seorang Pembunuh (${shootTarget.name})! Masih ada ${remaining} Pembunuh lagi.`
-            : `Detektif menembak tepat Pembunuh (${shootTarget.name})!`,
+            ? `Detective menembak tepat Killer! Masih ada ${remaining} Killer lagi.`
+            : 'Detective telah menembak Killer!',
       });
     } else if (shootTarget.role === 'JOKER') {
       shootTarget.alive = false;
       shootTarget.eliminatedAtRound = room.round;
-      shootTarget.eliminatedReason = 'Ditembak oleh Detektif';
+      shootTarget.eliminatedReason = 'Ditembak oleh Detective';
       reports.push({
         role: 'DETEKTIF',
         displayLabel: 'DETECTIVE',
-        malayName: 'Detektif',
+        malayName: 'Detective',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'FAILED',
         statusLabel: 'Menembak Joker',
-        summaryText: `Detektif menembak ${shootTarget.name} — malangnya dia ialah Joker!`,
+        summaryText: 'Detective menembak Joker — Joker menang secara individu!',
       });
       jokerShotWin = {
         winner: 'JOKER',
-        reason: `Detektif telah menembak Joker (${shootTarget.name}) pada malam ${room.round}.`,
+        reason: `Detective telah menembak Joker pada Malam ${room.round}.`,
       };
     } else {
       if (shootTarget.alive) {
         shootTarget.alive = false;
         shootTarget.eliminatedAtRound = room.round;
-        shootTarget.eliminatedReason = 'Ditembak oleh Detektif';
+        shootTarget.eliminatedReason = 'Ditembak oleh Detective';
       }
       reports.push({
         role: 'DETEKTIF',
         displayLabel: 'DETECTIVE',
-        malayName: 'Detektif',
+        malayName: 'Detective',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'ACTION',
         statusLabel: 'Menembak',
-        summaryText: `Detektif menembak ${shootTarget.name}. ${shootTarget.name} tersingkir.`,
+        summaryText: `Detective telah menembak ${targetRole}.`,
       });
     }
   } else {
     reports.push({
       role: 'DETEKTIF',
       displayLabel: 'DETECTIVE',
-      malayName: 'Detektif',
+      malayName: 'Detective',
       acted: false,
       eliminatedBefore: false,
       outcomeKind: 'NO_ACTION',
       statusLabel: 'Tiada Tindakan',
-      summaryText: 'Detektif tidak melepaskan tembakan malam ini.',
+      summaryText: 'Detective tidak melepaskan tembakan malam ini.',
     });
   }
 
-  // 4. PERAMAL report
+  // 4. SEER report (role-vs-role only)
   if (!aliveStart.has('PERAMAL')) {
     reports.push({
       role: 'PERAMAL',
       displayLabel: 'SEER',
-      malayName: 'Peramal',
+      malayName: 'Seer',
       acted: false,
       eliminatedBefore: true,
       outcomeKind: 'ELIMINATED',
       statusLabel: 'DAH MATI',
-      summaryText: 'Peramal tidak bertindak kerana telah tersingkir.',
+      summaryText: 'Seer tidak bertindak kerana telah tersingkir.',
     });
   } else if (room.pendingNight.seerWantsPredict && room.pendingNight.seerTargetId) {
     const guessed = getSeatById(room, room.pendingNight.seerTargetId);
@@ -1599,23 +1606,24 @@ function resolveOnlineNightPhase(room: OnlineRoom): void {
       if (guessed.alive) {
         guessed.alive = false;
         guessed.eliminatedAtRound = room.round;
-        guessed.eliminatedReason = 'Didedahkan oleh Peramal';
+        guessed.eliminatedReason = 'Didedahkan oleh Seer';
       }
       const remaining = getLivingKillers(room).length;
       reports.push({
         role: 'PERAMAL',
         displayLabel: 'SEER',
-        malayName: 'Peramal',
+        malayName: 'Seer',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'SUCCESS',
         statusLabel: 'Ramalan Berjaya',
         summaryText:
           remaining > 0
-            ? `Ramalan Peramal BERJAYA membongkar Pembunuh (${guessed.name})! Masih ada ${remaining} Pembunuh lagi.`
-            : `Ramalan Peramal BERJAYA membongkar Pembunuh (${guessed.name})!`,
+            ? `Seer menyingkirkan Killer melalui ramalan tepat! Masih ada ${remaining} Killer lagi.`
+            : 'Seer telah menyingkirkan Killer melalui ramalan tepat!',
       });
     } else if (guessed) {
+      const targetRole = roleLabel(guessed.role ?? 'VILLAGER', 'ms');
       if (seerSeat && seerSeat.alive) {
         seerSeat.alive = false;
         seerSeat.eliminatedAtRound = room.round;
@@ -1624,24 +1632,24 @@ function resolveOnlineNightPhase(room: OnlineRoom): void {
       reports.push({
         role: 'PERAMAL',
         displayLabel: 'SEER',
-        malayName: 'Peramal',
+        malayName: 'Seer',
         acted: true,
         eliminatedBefore: false,
         outcomeKind: 'FAILED',
         statusLabel: 'Ramalan Gagal',
-        summaryText: `Ramalan Peramal ke atas ${guessed.name} GAGAL dan Peramal telah tersingkir.`,
+        summaryText: `Ramalan Seer ke atas ${targetRole} salah — Seer telah tersingkir.`,
       });
     }
   } else {
     reports.push({
       role: 'PERAMAL',
       displayLabel: 'SEER',
-      malayName: 'Peramal',
+      malayName: 'Seer',
       acted: false,
       eliminatedBefore: false,
       outcomeKind: 'SKIPPED',
       statusLabel: 'Tidak Meramal',
-      summaryText: 'Peramal memilih untuk tidak membuat ramalan malam ini.',
+      summaryText: 'Seer memilih untuk tidak membuat ramalan malam ini.',
     });
   }
 
@@ -1787,14 +1795,15 @@ function resolveOnlineVoting(room: OnlineRoom, timedOut: boolean): void {
     if (eliminated && eliminated.alive) {
       eliminated.alive = false;
       eliminated.eliminatedAtRound = room.round;
-      eliminated.eliminatedReason = 'Tersingkir melalui undian kampung';
+      eliminated.eliminatedReason = 'Tersingkir melalui Voting';
+      const eliminatedRole = roleLabel(eliminated.role ?? 'VILLAGER', 'ms');
 
       if (eliminated.role === 'JOKER') {
-        room.voteOutcomeText = `${eliminated.name} tersingkir melalui undian — dan dia ialah Joker!`;
+        room.voteOutcomeText = `Voting menyingkirkan Joker (${highest} undi) — Joker menang secara individu!`;
         finalizeOnlineGame(
           room,
           'JOKER',
-          `Joker (${eliminated.name}) memperoleh undian tertinggi (${highest} undi) dan menang secara individu.`,
+          `Joker memperoleh undian tertinggi (${highest} undi) dan menang secara individu.`,
         );
         return;
       }
@@ -1803,15 +1812,15 @@ function resolveOnlineVoting(room: OnlineRoom, timedOut: boolean): void {
         const remainingKillers = getLivingKillers(room).length;
         room.voteOutcomeText =
           remainingKillers > 0
-            ? `${eliminated.name} tersingkir (${highest} undi) dan ialah salah seorang Pembunuh! Masih ada ${remainingKillers} Pembunuh aktif.`
-            : `${eliminated.name} tersingkir (${highest} undi) dan dialah Pembunuh terakhir!`;
+            ? `Voting menyingkirkan Killer (${highest} undi)! Masih ada ${remainingKillers} Killer aktif.`
+            : `Voting menyingkirkan Killer terakhir (${highest} undi)!`;
         addHostLog(room, room.voteOutcomeText, 'gold');
       } else {
-        room.voteOutcomeText = `${eliminated.name} tersingkir melalui undian (${highest} undi).`;
+        room.voteOutcomeText = `Voting menyingkirkan ${eliminatedRole} (${highest} undi).`;
         addHostLog(room, room.voteOutcomeText, 'danger');
       }
     } else if (eliminated) {
-      room.voteOutcomeText = `${eliminated.name} telah pun tersingkir.`;
+      room.voteOutcomeText = `${roleLabel(eliminated.role ?? 'VILLAGER', 'ms')} telah pun tersingkir.`;
     }
   }
 

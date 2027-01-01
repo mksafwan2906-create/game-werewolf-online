@@ -87,6 +87,11 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({ user, onBack, onUserUp
   const goodBoxFactReady = goodBoxFactProgress >= goodBoxFactRequired;
 
   const isStarPlan = user.plan === 'STAR';
+  const isEn = user.settings?.language === 'en';
+  const goodAdvCounter = user.dailyClaims.goodBoxAdvCounter ?? user.goodBoxAdvCounter ?? 0;
+  const goodAdvEvery = user.dailyClaims.goodBoxAdvGuaranteeEvery ?? GOOD_BOX_CONFIG.advancedRoleGuaranteeEvery;
+  const legendsAdvCounter = user.dailyClaims.legendsBoxAdvCounter ?? user.legendsBoxAdvCounter ?? 0;
+  const legendsAdvEvery = user.dailyClaims.legendsBoxAdvGuaranteeEvery ?? LEGEND_BOX_CONFIG.advancedRoleGuaranteeEvery;
   const showRareDot = rareFreeReady || rareBonusClaims > 0;
   const showGoodDot = goodFreeReady || goodBoxFactReady;
 
@@ -387,6 +392,46 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({ user, onBack, onUserUp
                   </span>
                   <span className="font-bold tabular-nums text-purple-300">10%</span>
                 </div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-amber-200">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    {isEn ? 'Advanced Role Card (Random)' : 'Kad Peranan Lanjutan (Rawak)'}
+                  </span>
+                  <span className="font-bold tabular-nums text-amber-300">
+                    {GOOD_BOX_CONFIG.advancedRoleCardChancePercent}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-amber-400/30 bg-black/35 p-3">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-amber-200">
+                    {isEn ? 'Guaranteed Advanced Card' : 'Jaminan Kad Lanjutan'}
+                  </span>
+                  <span className="font-bold tabular-nums text-amber-300">
+                    {goodAdvCounter}/{goodAdvEvery}
+                    {goodAdvCounter === goodAdvEvery - 1
+                      ? isEn
+                        ? ' · NEXT!'
+                        : ' · SETERUSNYA!'
+                      : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-10 gap-1">
+                  {Array.from({ length: goodAdvEvery }, (_, i) => (
+                    <div
+                      key={i}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        i < goodAdvCounter ? 'bg-amber-400' : 'bg-white/10'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[10px] leading-relaxed text-amber-100/75">
+                  {isEn
+                    ? `5% chance per opening. Every ${goodAdvEvery}th Good Box opening guarantees 1 random Advanced Role Card!`
+                    : `5% peluang mendapat Advanced Role Card. Setiap ${goodAdvEvery} pembukaan Kotak Good, anda dijamin mendapat 1 Advanced Role Card secara rawak!`}
+                </p>
               </div>
             </div>
 
@@ -537,6 +582,46 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({ user, onBack, onUserUp
                     {LEGEND_BOX_CONFIG.legendAvatarChancePercent}%
                   </span>
                 </div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-amber-200">
+                    <Crown className="h-3.5 w-3.5 text-amber-400" />
+                    {isEn ? 'Advanced Role Card (Random)' : 'Kad Peranan Lanjutan (Rawak)'}
+                  </span>
+                  <span className="font-bold tabular-nums text-amber-300">
+                    {LEGEND_BOX_CONFIG.advancedRoleCardChancePercent}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-[#facc15]/35 bg-black/40 p-3">
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[#fef08a]">
+                    {isEn ? 'Guaranteed Advanced Card' : 'Jaminan Kad Lanjutan'}
+                  </span>
+                  <span className="font-bold tabular-nums text-[#fde047]">
+                    {legendsAdvCounter}/{legendsAdvEvery}
+                    {legendsAdvCounter === legendsAdvEvery - 1
+                      ? isEn
+                        ? ' · NEXT!'
+                        : ' · SETERUSNYA!'
+                      : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {Array.from({ length: legendsAdvEvery }, (_, i) => (
+                    <div
+                      key={i}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        i < legendsAdvCounter ? 'bg-[#facc15]' : 'bg-white/10'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[10px] leading-relaxed text-[#fef3c7]/80">
+                  {isEn
+                    ? `10% chance per opening. Every ${legendsAdvEvery}th Legends Box opening guarantees 1 random Advanced Role Card!`
+                    : `10% peluang mendapat Advanced Role Card. Setiap ${legendsAdvEvery} pembukaan Kotak Legends, anda dijamin mendapat 1 Advanced Role Card secara rawak!`}
+                </p>
               </div>
             </div>
 
@@ -667,6 +752,41 @@ export const BoxesScreen: React.FC<BoxesScreenProps> = ({ user, onBack, onUserUp
                   </div>
                 </div>
               ))}
+
+              {openedResult.rewards.advancedRoleCard && (
+                <div className="flex items-center gap-3 rounded-xl border border-amber-400/60 bg-amber-950/35 px-4 py-3 text-left">
+                  <RolePortrait
+                    role={openedResult.rewards.advancedRoleCard.roleId}
+                    className="h-14 w-14 shrink-0 rounded-lg"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                        {openedResult.rewards.advancedRoleCard.isNewUnlock
+                          ? isEn
+                            ? 'NEW ADVANCED ROLE UNLOCKED!'
+                            : 'PERANAN LANJUTAN BAHARU DIBUKA!'
+                          : isEn
+                          ? 'DUPLICATE ADVANCED CARD (+1)'
+                          : 'KAD PENDUA LANJUTAN (+1)'}
+                      </p>
+                      {openedResult.rewards.advancedRoleCard.isGuaranteed && (
+                        <span className="rounded border border-amber-300/60 bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200">
+                          {isEn ? 'GUARANTEED' : 'DIJAMIN'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate font-display text-base font-bold text-white">
+                      +1 {openedResult.rewards.advancedRoleCard.roleName}
+                    </p>
+                    <p className="text-[11px] tabular-nums text-amber-100/75">
+                      {isEn
+                        ? `Total owned: ${openedResult.rewards.advancedRoleCard.newCardCount} card(s)`
+                        : `Jumlah dimiliki: ${openedResult.rewards.advancedRoleCard.newCardCount} kad`}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {awardedAvatarDef && (
                 <div className="flex items-center gap-3 rounded-xl border border-[#facc15]/60 bg-[#eab308]/15 px-4 py-3 text-left">

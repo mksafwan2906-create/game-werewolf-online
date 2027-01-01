@@ -1,30 +1,48 @@
 import React, { useEffect, useState } from 'react';
+import type { LanguageCode } from '../shared/types.ts';
+import { resolveLang } from '../shared/i18n.ts';
 import { BG_NIGHT_PATH, BrokenRolesLogo } from './RoleArt.tsx';
 
 interface LoadingScreenProps {
   mode?: 'boot' | 'game';
+  lang?: LanguageCode;
   statusText?: string;
   onComplete?: () => void;
 }
 
-const BOOT_MESSAGES = [
-  { at: 0, text: 'LOADING GAME...' },
+const BOOT_MESSAGES_MS = [
+  { at: 0, text: 'LOADING SCREEN...' },
   { at: 45, text: 'MENYEDIAKAN DUNIA PERMAINAN...' },
   { at: 85, text: 'HAMPIR SEDIA...' },
 ];
 
-const GAME_MESSAGES = [
+const BOOT_MESSAGES_EN = [
+  { at: 0, text: 'LOADING GAME...' },
+  { at: 45, text: 'PREPARING RAVENCREST VILLAGE...' },
+  { at: 85, text: 'ALMOST READY...' },
+];
+
+const GAME_MESSAGES_MS = [
   { at: 0, text: 'MENYEDIAKAN PERMAINAN...' },
   { at: 28, text: 'MENYEDIAKAN PEMAIN DAN BOT...' },
   { at: 58, text: 'MENGAGIHKAN ROLE SECARA RAHSIA...' },
-  { at: 84, text: 'MENGESAHKAN SEMUA PERANAN...' },
+  { at: 84, text: 'MENGESAHKAN SEMUA ROLE...' },
+];
+
+const GAME_MESSAGES_EN = [
+  { at: 0, text: 'PREPARING MATCH...' },
+  { at: 28, text: 'SETTING UP PLAYERS AND BOTS...' },
+  { at: 58, text: 'ASSIGNING ROLES SECRETLY...' },
+  { at: 84, text: 'VERIFYING ALL ROLES...' },
 ];
 
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   mode = 'boot',
+  lang: langProp,
   statusText,
   onComplete,
 }) => {
+  const lang = resolveLang(langProp);
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
@@ -51,11 +69,24 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     };
   }, [mode, onComplete]);
 
-  const stages = mode === 'game' ? GAME_MESSAGES : BOOT_MESSAGES;
+  const stages =
+    mode === 'game'
+      ? lang === 'en'
+        ? GAME_MESSAGES_EN
+        : GAME_MESSAGES_MS
+      : lang === 'en'
+      ? BOOT_MESSAGES_EN
+      : BOOT_MESSAGES_MS;
   const derivedText =
     statusText ||
     [...stages].reverse().find((s) => progress >= s.at)?.text ||
-    (mode === 'game' ? 'MENYEDIAKAN PERMAINAN...' : 'LOADING GAME...');
+    (mode === 'game'
+      ? lang === 'en'
+        ? 'PREPARING MATCH...'
+        : 'MENYEDIAKAN PERMAINAN...'
+      : lang === 'en'
+      ? 'LOADING GAME...'
+      : 'LOADING SCREEN...');
 
   return (
     <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg-canvas)] px-6">

@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { soundEngine } from '../utils/audio.ts';
-import { BASIC_ROLES_INFO } from '../shared/types.ts';
+import {
+  ADVANCED_ROLES_INFO,
+  ALL_ADVANCED_ROLES,
+  BASIC_ROLES_INFO,
+  type LanguageCode,
+} from '../shared/types.ts';
+import { getStrings, resolveLang } from '../shared/i18n.ts';
+import { ADVANCED_ROLE_LORE_ENTRIES } from '../shared/roleLore.ts';
 
 interface TutorialSlide {
   title: string;
@@ -21,8 +28,8 @@ const INTRO_TUTORIAL_SLIDES: TutorialSlide[] = [
     subtitle: 'Langkah 2 daripada 8',
     body: 'Setiap pemain tergolong dalam salah satu daripada tiga pasukan utama dengan matlamat berbeza.',
     bullets: [
-      'Good Team — Menang apabila Pembunuh berjaya disingkirkan.',
-      'Evil Team — Menang apabila jumlah pemain hidup tinggal 3 orang termasuk Pembunuh.',
+      'Good Team — Menang hanya apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
+      'Evil Team — 2 Evil hidup: menang bila 4 pemain tinggal hidup. 1 Evil hidup: menang bila 3 pemain tinggal hidup.',
       'Neutral Team (Joker) — Menang secara individu jika ditembak Detektif atau mendapat undian tertinggi.',
     ],
   },
@@ -42,10 +49,10 @@ const INTRO_TUTORIAL_SLIDES: TutorialSlide[] = [
   {
     title: 'Advance Roles',
     subtitle: 'Langkah 4 daripada 8',
-    body: 'Peranan lanjutan seperti Guardian, Devil dan Copier sedang dirancang untuk kemas kini akan datang.',
+    body: 'Mod Lanjutan (12–20 pemain) kini tersedia dalam Mod Luar Talian dengan 6 Peranan Lanjutan baharu yang boleh dipilih:',
     bullets: [
-      'Status semasa: COMING SOON (terkunci dalam versi 1.0).',
-      'Fokus versi ini adalah memastikan Basic Roles berfungsi dengan seimbang dan tepat.',
+      'Guardian, Devil, Copier, The Thief, The Judge & The Envious.',
+      'Pilih 1 hingga 6 Peranan Lanjutan bagi setiap perlawanan dengan kebarangkalian awal sama rata (1/N).',
     ],
   },
   {
@@ -138,17 +145,19 @@ const GUIDEBOOK_PAGES: TutorialSlide[] = [
   },
   {
     title: 'Syarat Kemenangan',
-    subtitle: 'Halaman 7 daripada 8',
+    subtitle: 'Halaman 7 daripada 16',
     body: 'Permainan tamat serta-merta apabila salah satu syarat berikut dipenuhi:',
     bullets: [
-      'Good Team menang jika Pembunuh disingkirkan (ditembak, diramal betul, atau diundi keluar).',
-      'Evil Team menang jika jumlah pemain hidup menjadi 3 orang termasuk Pembunuh.',
+      'Good Team menang hanya apabila semua pemain Evil Team DAN Copier telah disingkirkan (Joker tidak perlu disingkirkan).',
+      'Evil Team (2 Evil hidup) menang apabila tepat 4 pemain tinggal hidup (2 Evil + 2 pemain Good/Neutral).',
+      'Evil Team (1 Evil hidup) menang apabila tepat 3 pemain tinggal hidup (1 Evil + 2 pemain Good/Neutral).',
+      'Copier mengikut keputusan menang/kalah serta kematian pemain yang dipilihnya.',
       'Joker menang serta-merta jika ditembak Detektif atau mendapat undian tertinggi.',
     ],
   },
   {
     title: 'Fungsi Butang Dalam Permainan',
-    subtitle: 'Halaman 8 daripada 8',
+    subtitle: 'Halaman 8 daripada 16',
     body: 'Rujukan pantas kawalan semasa permainan berlangsung:',
     bullets: [
       'Ikon Buku (Guidebook) — Buka semula panduan ini pada bila-bila masa.',
@@ -156,18 +165,100 @@ const GUIDEBOOK_PAGES: TutorialSlide[] = [
       'Exit — Keluar ke menu utama (hanya progres pusingan semasa dipadamkan; akaun & bintang kekal selamat).',
     ],
   },
+  {
+    title: 'ADVANCED ROLES GUIDE — Pengenalan Mod Lanjutan',
+    subtitle: 'Halaman 9 daripada 16',
+    body: 'Mod Lanjutan menyokong 12 hingga 20 pemain (1 pemain + 11 hingga 19 BOT). Semua 6 Peranan Asas wajib dimasukkan dan pemain memilih 1 hingga 6 Peranan Lanjutan unik. Slot selebihnya diisi dengan salinan Villager.',
+    bullets: [
+      'Kebarangkalian awal pemain manusia adalah SAMA RATA mengikut bilangan jenis peranan berbeza (1/N), tanpa mengira sejarah permainan atau bilangan salinan Villager.',
+      'Doktor boleh menyelamatkan diri sendiri SEKALI sahaja sepanjang perlawanan.',
+      'Peramal (Mod Lanjutan) meramal pasukan sasaran: EVIL atau NEUTRAL.',
+    ],
+  },
+  {
+    title: 'ADVANCED ROLES GUIDE — Urutan Malam Rasmi (9 Langkah)',
+    subtitle: 'Halaman 10 daripada 16',
+    body: 'Host memproses semua tindakan malam mengikut urutan rasmi berikut sebelum membuka fasa Pagi:',
+    bullets: [
+      '1. The Thief (Malam 1 sahaja)',
+      '2. Guardian',
+      '3. Devil (Shadow Bond)',
+      '4. Pembunuh (Killer)',
+      '5. Doktor (Doctor)',
+      '6. Detektif (Detective)',
+      '7. Peramal (Seer — pilih EVIL atau NEUTRAL)',
+      '8. The Envious (selepas Seer; memilih pemain selepas 3 malam)',
+      '9. Copier (Malam 1 sahaja)',
+    ],
+  },
+  ...ALL_ADVANCED_ROLES.map((roleId, idx) => {
+    const info = ADVANCED_ROLES_INFO[roleId];
+    const lore = ADVANCED_ROLE_LORE_ENTRIES[roleId];
+    return {
+      title: `ADVANCED ROLES GUIDE — ${info.name}`,
+      subtitle: `Halaman ${11 + idx} daripada 16`,
+      body: `${info.teamLabel} · ${info.nightOrderLabel}. ${lore.specialAbilities}`,
+      bullets: [
+        `Syarat Menang: ${lore.winningConditions}`,
+        `Sekatan: ${lore.restrictions.join(' ')}`,
+        ...lore.specialInteractions.slice(0, 3),
+      ],
+    };
+  }),
+];
+
+const INTRO_TUTORIAL_SLIDES_EN: TutorialSlide[] = [
+  {
+    title: 'What is WEREWOLF: THE BROKEN ROLES?',
+    subtitle: 'Step 1 of 4',
+    body: 'A dark fantasy mystery and strategy game. Receive a secret role, survive the night actions, read role-based reports, and lead your team to victory.',
+  },
+  {
+    title: 'Good Team, Evil Team & Neutral',
+    subtitle: 'Step 2 of 4',
+    body: 'Victory conditions apply across both Basic Mode and Advanced Mode:',
+    bullets: [
+      'Good Team wins only when every living Evil player and Copier are eliminated. Joker does not need to be eliminated.',
+      'Evil Team: 2 living Evil wins at 4 alive players; 1 living Evil wins at 3 alive players.',
+      'Copier follows the victory or defeat of their chosen target. Joker wins individually if shot by Detective or voted out.',
+    ],
+  },
+  {
+    title: 'Night Resolution & Role Reports',
+    subtitle: 'Step 3 of 4',
+    body: 'Deaths resolve immediately during the night. Players killed before their turn cannot act and are marked SKIPPED. Active night reports show the current night only; the full archive unlocks inside GAME REPORTS after the match ends.',
+  },
+  {
+    title: 'Two Official Guidebooks',
+    subtitle: 'Step 4 of 4',
+    body: 'Open Book 1 (Main Role Guidebook) and Book 2 (Special Interaction) anytime from the Main Menu or in-game HUD. Switch between Bahasa Melayu and English anytime in Options.',
+  },
 ];
 
 interface TutorialModalProps {
   variant: 'intro' | 'guidebook';
+  lang?: LanguageCode;
   onFinish: () => void;
   onClose?: () => void;
 }
 
-export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish, onClose }) => {
-  const slides = variant === 'intro' ? INTRO_TUTORIAL_SLIDES : GUIDEBOOK_PAGES;
+export const TutorialModal: React.FC<TutorialModalProps> = ({
+  variant,
+  lang: langProp,
+  onFinish,
+  onClose,
+}) => {
+  const lang = resolveLang(langProp);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
+  const slides =
+    variant === 'intro'
+      ? isEn
+        ? INTRO_TUTORIAL_SLIDES_EN
+        : INTRO_TUTORIAL_SLIDES
+      : GUIDEBOOK_PAGES;
   const [index, setIndex] = useState(0);
-  const current = slides[index];
+  const current = slides[index] ?? slides[0];
   const isFirst = index === 0;
   const isLast = index === slides.length - 1;
 
@@ -203,7 +294,13 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish,
           <div className="flex items-center gap-2.5 text-[var(--accent-primary)]">
             <BookOpen className="h-4 w-4" />
             <span className="font-display text-sm font-semibold tracking-[0.14em]">
-              {variant === 'intro' ? 'TUTORIAL PENGENALAN' : 'BUKU PANDUAN PERMAINAN'}
+              {variant === 'intro'
+                ? isEn
+                  ? 'INTRO TUTORIAL'
+                  : 'TUTORIAL PENGENALAN'
+                : isEn
+                ? 'GAME GUIDEBOOK'
+                : 'BUKU PANDUAN PERMAINAN'}
             </span>
           </div>
           {onClose && (
@@ -274,7 +371,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish,
             onClick={handleSkip}
             className="whitespace-nowrap text-xs font-semibold tracking-wider text-[var(--text-secondary)] transition-colors hover:text-white"
           >
-            {variant === 'intro' ? 'LANGKAU TUTORIAL' : 'LANGKAU PANDUAN'}
+            {isEn ? 'SKIP TUTORIAL' : variant === 'intro' ? 'LANGKAU TUTORIAL' : 'LANGKAU PANDUAN'}
           </button>
 
           <div className="flex items-center gap-2.5">
@@ -285,18 +382,14 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ variant, onFinish,
               className="flex items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] px-4 py-2 text-xs font-semibold tracking-wider text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
-              {variant === 'intro' ? 'SEBELUM' : 'HALAMAN SEBELUM'}
+              {s.previousPage}
             </button>
             <button
               type="button"
               onClick={handleNext}
               className="flex items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold tracking-wider text-[#0a0a0f] transition-colors hover:bg-[var(--accent-primary-hover)]"
             >
-              {isLast
-                ? 'SELESAI'
-                : variant === 'intro'
-                ? 'SETERUSNYA'
-                : 'HALAMAN SETERUSNYA'}
+              {isLast ? (isEn ? 'DONE' : 'SELESAI') : s.nextPage}
               {!isLast && <ChevronRight className="h-3.5 w-3.5" />}
             </button>
           </div>

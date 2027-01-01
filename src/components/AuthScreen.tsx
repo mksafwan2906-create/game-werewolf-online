@@ -7,14 +7,19 @@ import {
   isUsingCustomServer,
   setServerBaseUrl,
 } from '../utils/serverConfig.ts';
-import type { PublicUserProfile } from '../shared/types.ts';
+import type { LanguageCode, PublicUserProfile } from '../shared/types.ts';
+import { getStrings, resolveLang } from '../shared/i18n.ts';
 import { BG_NIGHT_PATH, BrokenRolesLogo } from './RoleArt.tsx';
 
 interface AuthScreenProps {
   onAuthenticated: (user: PublicUserProfile) => void;
+  lang?: LanguageCode;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, lang: langProp }) => {
+  const lang = resolveLang(langProp);
+  const s = getStrings(lang);
+  const isEn = lang === 'en';
   // Default to Sign Up for new users visiting for the first time, with easy switch to Log In
   const [mode, setMode] = useState<'signup' | 'login'>('signup');
   const [fullName, setFullName] = useState('');
@@ -41,19 +46,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
 
     if (mode === 'signup') {
       if (fullName.trim().length < 2) {
-        setError('Sila masukkan nama penuh anda (minimum 2 aksara).');
+        setError(
+          isEn
+            ? 'Please enter your full name (at least 2 characters).'
+            : 'Sila masukkan nama penuh anda (minimum 2 aksara).',
+        );
         return;
       }
       if (!/^[a-zA-Z0-9_.-]{3,24}$/.test(username.trim())) {
-        setError('Username mestilah 3 hingga 24 aksara (huruf, nombor, titik, sengkang atau garis bawah).');
+        setError(
+          isEn
+            ? 'Username must be 3–24 characters (letters, numbers, dot, hyphen, or underscore).'
+            : 'Username mestilah 3 hingga 24 aksara (huruf, nombor, titik, sengkang atau garis bawah).',
+        );
         return;
       }
       if (password.length < 6) {
-        setError('Password mestilah sekurang-kurangnya 6 aksara.');
+        setError(
+          isEn
+            ? 'Password must be at least 6 characters.'
+            : 'Password mestilah sekurang-kurangnya 6 aksara.',
+        );
         return;
       }
     } else if (!username.trim() || !password) {
-      setError('Sila masukkan username dan password anda.');
+      setError(
+        isEn
+          ? 'Please enter your username and password.'
+          : 'Sila masukkan username dan password anda.',
+      );
       return;
     }
 
@@ -155,11 +176,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 sm:p-8">
             <div className="mb-6">
               <h2 className="font-display text-2xl font-semibold text-white">
-                {mode === 'signup' ? 'Daftar Akaun Baharu' : 'Log Masuk Akaun'}
+                {mode === 'signup'
+                  ? isEn
+                    ? 'Create New Account'
+                    : 'Daftar Akaun Baharu'
+                  : isEn
+                  ? 'Account Log In'
+                  : 'Log Masuk Akaun'}
               </h2>
               <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
                 {mode === 'signup'
-                  ? 'Cipta akaun anda untuk menyimpan pencapaian, bintang dan statistik.'
+                  ? isEn
+                    ? 'Create your account to save achievements, Stars, and statistics.'
+                    : 'Cipta akaun anda untuk menyimpan pencapaian, Star dan statistik.'
+                  : isEn
+                  ? 'Enter your username and password to continue your progress.'
                   : 'Masukkan username dan password anda untuk menyambung rekod permainan.'}
               </p>
             </div>
@@ -206,7 +237,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                     : 'text-[var(--text-secondary)] hover:text-white'
                 }`}
               >
-                SIGN UP
+                {s.registerTab}
               </button>
               <button
                 type="button"
@@ -221,7 +252,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                     : 'text-[var(--text-secondary)] hover:text-white'
                 }`}
               >
-                LOG IN
+                {s.loginTab}
               </button>
             </div>
 
@@ -232,7 +263,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                     htmlFor="auth-fullname"
                     className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
                   >
-                    Nama penuh
+                    {s.fullNameLabel}
                   </label>
                   <div className="relative">
                     <UserPlus className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -317,15 +348,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
                 className="mt-2 w-full rounded-lg bg-[var(--accent-primary)] px-4 py-3 text-xs font-bold tracking-[0.14em] text-[#0a0a0f] transition-all hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {loading
-                  ? 'MEMPROSES...'
+                  ? isEn
+                    ? 'PROCESSING...'
+                    : 'MEMPROSES...'
                   : mode === 'signup'
-                  ? 'SIGN UP'
-                  : 'LOG IN'}
+                  ? s.registerBtn
+                  : s.loginBtn}
               </button>
             </form>
 
             <p className="mt-6 text-center text-xs text-[var(--text-muted)]">
-              Kata laluan disulitkan dengan selamat. Pengesahan akaun diperlukan setiap kali aplikasi dibuka semula.
+              {s.authTagline}
             </p>
           </div>
         </div>

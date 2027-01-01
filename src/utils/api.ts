@@ -1,5 +1,7 @@
 import type { BoxId, PowerUpId } from '../shared/economy.ts';
 import type {
+  AdvancedRoleId,
+  AnyRoleId,
   BoxOpenResult,
   ClientGameState,
   DifficultyId,
@@ -263,7 +265,7 @@ export const api = {
     });
   },
 
-  async upgradeRoleProbability(roleId: RoleId) {
+  async upgradeRoleProbability(roleId: AnyRoleId) {
     return requestJson<{ message: string; newProbability: number; user: PublicUserProfile }>(
       '/api/roles/upgrade-probability',
       {
@@ -274,7 +276,7 @@ export const api = {
     );
   },
 
-  async upgradeRoleLevel(roleId: RoleId) {
+  async upgradeRoleLevel(roleId: AnyRoleId) {
     return requestJson<{ message: string; newLevel: 1 | 2 | 3; user: PublicUserProfile }>(
       '/api/roles/upgrade-level',
       {
@@ -304,7 +306,24 @@ export const api = {
   async createGame(totalPlayers: number, difficulty: DifficultyId) {
     const data = await requestJson<{ game: ClientGameState }>('/api/game/create', {
       method: 'POST',
-      body: JSON.stringify({ totalPlayers, difficulty }),
+      body: JSON.stringify({ mode: 'BASIC', totalPlayers, difficulty }),
+    });
+    return data.game;
+  },
+
+  async createAdvancedGame(
+    totalPlayers: number,
+    difficulty: DifficultyId,
+    selectedAdvancedRoles: AdvancedRoleId[],
+  ) {
+    const data = await requestJson<{ game: ClientGameState }>('/api/game/create', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: 'ADVANCED',
+        totalPlayers,
+        difficulty,
+        selectedAdvancedRoles,
+      }),
     });
     return data.game;
   },
@@ -328,7 +347,10 @@ export const api = {
     });
   },
 
-  async submitNightAction(gameId: string, payload: { skip?: boolean; targetId?: string | null }) {
+  async submitNightAction(
+    gameId: string,
+    payload: { skip?: boolean; targetId?: string | null; predictedTeam?: 'EVIL' | 'NEUTRAL' | null },
+  ) {
     const data = await requestJson<{ game: ClientGameState }>(
       `/api/game/${encodeURIComponent(gameId)}/night-action`,
       {
@@ -351,6 +373,20 @@ export const api = {
     const data = await requestJson<{ game: ClientGameState }>(
       `/api/game/${encodeURIComponent(gameId)}/advance-morning`,
       { method: 'POST' },
+    );
+    return data.game;
+  },
+
+  async submitJudgeAction(
+    gameId: string,
+    payload: { action: 'DECLINE' | 'JUDGE' | 'TIEBREAK'; targetId?: string | null },
+  ) {
+    const data = await requestJson<{ game: ClientGameState }>(
+      `/api/game/${encodeURIComponent(gameId)}/judge-action`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
     );
     return data.game;
   },

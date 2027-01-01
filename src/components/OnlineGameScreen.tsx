@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookMarked,
+  BookOpen,
   Bot,
   CheckCircle2,
   Clock,
@@ -36,6 +38,7 @@ interface OnlineGameScreenProps {
   onStayInRoom: () => void;
   onReturnLobby: () => void;
   onLeaveRoom: () => void;
+  onOpenGuidebook?: (book: 'ROLES' | 'INTERACTIONS') => void;
 }
 
 function formatMMSS(msRemaining: number): string {
@@ -58,13 +61,14 @@ export function OnlineGameScreen({
   onStayInRoom,
   onReturnLobby,
   onLeaveRoom,
+  onOpenGuidebook,
 }: OnlineGameScreenProps) {
   const [selectedTarget, setSelectedTarget] = useState<string>('');
   const [chatText, setChatText] = useState('');
   const [submittingNight, setSubmittingNight] = useState(false);
   const [submittingVote, setSubmittingVote] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const serverDeltaRef = useRef<number>(snapshot.serverNow - Date.now());
   const lastServerNowRef = useRef<number>(snapshot.serverNow);
 
@@ -100,7 +104,12 @@ export function OnlineGameScreen({
   }, [errorMsg]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = chatContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 120) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
   }, [snapshot.chatMessages.length]);
 
   const remainingMs = snapshot.phaseEndsAtMs
@@ -186,6 +195,31 @@ export function OnlineGameScreen({
             >
               {myRoleMeta.name}
               {!snapshot.myAlive && ' · DAH MATI'}
+            </div>
+          )}
+
+          {onOpenGuidebook && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenGuidebook('ROLES')}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-500/40 bg-amber-950/35 text-amber-200 hover:border-amber-400 text-xs font-semibold cursor-pointer"
+                title="Book 1: Main Role Guidebook"
+                aria-label="Buka Book 1: Main Role Guidebook"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">B1</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenGuidebook('INTERACTIONS')}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-red-500/40 bg-red-950/35 text-red-200 hover:border-red-400 text-xs font-semibold cursor-pointer"
+                title="Book 2: Special Interaction"
+                aria-label="Buka Book 2: Special Interaction"
+              >
+                <BookMarked className="w-3.5 h-3.5 text-red-400" />
+                <span className="hidden sm:inline">B2</span>
+              </button>
             </div>
           )}
 
@@ -688,7 +722,7 @@ export function OnlineGameScreen({
             </p>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+          <div ref={chatContainerRef} className="flex-1 overflow-y-auto space-y-2 pr-1">
             {snapshot.chatMessages.map((m) => (
               <div
                 key={m.id}
@@ -716,7 +750,6 @@ export function OnlineGameScreen({
                 <div className="break-words">{m.text}</div>
               </div>
             ))}
-            <div ref={chatEndRef} />
           </div>
 
           <form onSubmit={handleChatSubmit} className="mt-3 flex gap-2">

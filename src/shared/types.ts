@@ -8,6 +8,18 @@ export type RoleId =
   | 'VILLAGER'
   | 'JOKER';
 
+export type AdvancedRoleId =
+  | 'GUARDIAN'
+  | 'DEVIL'
+  | 'COPIER'
+  | 'THIEF'
+  | 'JUDGE'
+  | 'ENVIOUS';
+
+export type AnyRoleId = RoleId | AdvancedRoleId;
+
+export type GameModeType = 'BASIC' | 'ADVANCED';
+
 export type TeamId = 'GOOD' | 'EVIL' | 'NEUTRAL';
 
 export type DifficultyId = 'EASY' | 'NORMAL' | 'HARD';
@@ -22,6 +34,8 @@ export type ThemeId =
 
 export type DisplayMode = 'full' | 'compact';
 
+export type LanguageCode = 'ms' | 'en';
+
 export type GamePhase =
   | 'ROLE_REVEAL'
   | 'NIGHT_ACTION'
@@ -31,7 +45,7 @@ export type GamePhase =
   | 'VOTE_RESULT'
   | 'FINISHED';
 
-export type WinnerOutcome = 'GOOD' | 'EVIL' | 'JOKER';
+export type WinnerOutcome = 'GOOD' | 'EVIL' | 'JOKER' | 'COPIER';
 
 export type AchievementId =
   | 'guardian_of_the_village'
@@ -45,6 +59,45 @@ export interface UserSettings {
   sfxEnabled: boolean;
   sfxVolume: number; // 0..100
   displayMode: DisplayMode;
+  language?: LanguageCode | null;
+}
+
+export type ReportEventKind =
+  | 'KILL'
+  | 'SAVE'
+  | 'BLOCK'
+  | 'SHOT'
+  | 'PREDICT'
+  | 'TRANSFORM'
+  | 'BOND'
+  | 'COPY'
+  | 'ENVIOUS'
+  | 'VOTE'
+  | 'SKIP'
+  | 'ELIMINATION'
+  | 'VICTORY'
+  | 'INFO';
+
+export interface GameReportEvent {
+  id: string;
+  phaseKey: string;
+  round: number;
+  phaseType: 'NIGHT' | 'MORNING' | 'VOTING' | 'GAME_END';
+  role?: AnyRoleId;
+  kind: ReportEventKind;
+  textMs: string;
+  textEn: string;
+  hiddenDuringGame?: boolean;
+  visibleToPlayerIds?: string[];
+}
+
+export interface GameReportSection {
+  key: string;
+  round: number;
+  phaseType: 'NIGHT' | 'MORNING' | 'VOTING' | 'GAME_END';
+  titleMs: string;
+  titleEn: string;
+  events: GameReportEvent[];
 }
 
 export interface AchievementProgress {
@@ -61,6 +114,19 @@ export interface RoleCharacterState {
   level: RoleLevel;
   cards: number;
   probability: number; // pemberat asas
+}
+
+export interface AdvancedRoleCharacterState extends RoleCharacterState {
+  unlocked: boolean;
+}
+
+export interface AdvancedRoleCardReward {
+  roleId: AdvancedRoleId;
+  roleName: string;
+  isNewUnlock: boolean;
+  isDuplicate: boolean;
+  isGuaranteed: boolean;
+  newCardCount: number;
 }
 
 export interface WheelHistoryEntry {
@@ -160,6 +226,10 @@ export interface DailyClaimsState {
   goodBoxNextFreeAt: number | null; // epoch ms (bebas mengikut pelan)
   goodBoxFactProgress: number; // 0..5 sesi selesai
   goodBoxFactRequired: number; // 5
+  goodBoxAdvCounter: number; // 0..9 pembukaan sejak jaminan terakhir
+  goodBoxAdvGuaranteeEvery: number; // 10
+  legendsBoxAdvCounter: number; // 0..4 pembukaan sejak jaminan terakhir
+  legendsBoxAdvGuaranteeEvery: number; // 5
   nextDailyResetAt: number; // epoch ms
   boxHistory: BoxHistoryEntry[];
   serverNow: number;
@@ -218,6 +288,10 @@ export interface PublicUserProfile {
   playtimeByDay: Record<string, number>;
   inventory: Record<PowerUpId, number>;
   roleCharacters: Record<RoleId, RoleCharacterState>;
+  advancedRoleCharacters: Record<AdvancedRoleId, AdvancedRoleCharacterState>;
+  unlockedAdvancedRoles: AdvancedRoleId[];
+  goodBoxAdvCounter: number;
+  legendsBoxAdvCounter: number;
   roleHistory: RoleHistoryStats;
   moderation: AccountModerationState;
   ownedAvatars: string[];
@@ -261,7 +335,7 @@ export const BASIC_ROLES_INFO: Record<RoleId, RoleMetadata> = {
     shortDesc: 'Memburu seorang penduduk kampung setiap malam.',
     nightOrderLabel: 'Langkah 1',
     powerSummary: 'Pilih seorang pemain hidup untuk dibunuh setiap malam. Jika sasaran diselamatkan oleh Doktor, sasaran akan terselamat.',
-    winCondition: 'Menang apabila jumlah pemain yang masih hidup menjadi tiga orang termasuk Pembunuh.',
+    winCondition: 'Menang apabila 2 pemain Evil hidup & 4 pemain tinggal hidup, atau 1 pemain Evil hidup & 3 pemain tinggal hidup.',
     imagePath: '/src/assets/images/role_pembunuh_1798636951391.jpg',
   },
   DOKTOR: {
@@ -272,7 +346,7 @@ export const BASIC_ROLES_INFO: Record<RoleId, RoleMetadata> = {
     shortDesc: 'Melindungi nyawa seorang pemain setiap malam.',
     nightOrderLabel: 'Langkah 2',
     powerSummary: 'Pilih seorang pemain hidup untuk diselamatkan. Jika pemain itu diserang Pembunuh malam ini, mereka terselamat.',
-    winCondition: 'Menang bersama Good Team apabila Pembunuh disingkirkan.',
+    winCondition: 'Menang bersama Good Team apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
     imagePath: '/src/assets/images/role_doktor_1798636953018.jpg',
   },
   DETEKTIF: {
@@ -282,8 +356,8 @@ export const BASIC_ROLES_INFO: Record<RoleId, RoleMetadata> = {
     teamLabel: 'Good Team',
     shortDesc: 'Menembak suspek pada waktu malam dan menghalang undian pagi selagi hidup.',
     nightOrderLabel: 'Langkah 3',
-    powerSummary: 'Pilih seorang pemain untuk ditembak setiap malam. Jika tepat mengenai Pembunuh, Good Team terus menang. Selagi Detektif hidup, tiada undian pada pagi tersebut.',
-    winCondition: 'Menang bersama Good Team apabila Pembunuh disingkirkan.',
+    powerSummary: 'Pilih seorang pemain untuk ditembak setiap malam. Selagi Detektif hidup, tiada undian pada pagi tersebut. Good Team menang apabila semua Evil Team dan Copier disingkirkan.',
+    winCondition: 'Menang bersama Good Team apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
     imagePath: '/src/assets/images/role_detektif_1798636951370.jpg',
   },
   PERAMAL: {
@@ -291,10 +365,10 @@ export const BASIC_ROLES_INFO: Record<RoleId, RoleMetadata> = {
     name: 'Peramal',
     team: 'GOOD',
     teamLabel: 'Good Team',
-    shortDesc: 'Berpeluang menamatkan permainan dengan satu ramalan tepat.',
+    shortDesc: 'Berpeluang menyingkirkan Evil atau Neutral dengan satu ramalan tepat.',
     nightOrderLabel: 'Langkah 4',
-    powerSummary: 'Setiap malam, Host bertanya sama ada anda mahu meramal. Jika ramalan mengenai Pembunuh betul, Good Team terus menang. Jika salah, anda akan tersingkir.',
-    winCondition: 'Menang bersama Good Team apabila Pembunuh disingkirkan.',
+    powerSummary: 'Setiap malam, Host bertanya sama ada anda mahu meramal. Jika tepat, sasaran disingkirkan. Jika salah, anda akan tersingkir.',
+    winCondition: 'Menang bersama Good Team apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
     imagePath: '/src/assets/images/role_peramal_1798636952701.jpg',
   },
   VILLAGER: {
@@ -305,7 +379,7 @@ export const BASIC_ROLES_INFO: Record<RoleId, RoleMetadata> = {
     shortDesc: 'Penduduk biasa yang bergantung pada pemerhatian dan undian.',
     nightOrderLabel: 'Tiada tindakan malam',
     powerSummary: 'Tiada kuasa khas pada waktu malam. Perhatikan tingkah laku pemain lain dan ambil bahagian dalam undian apabila Detektif telah tiada.',
-    winCondition: 'Menang bersama Good Team apabila Pembunuh disingkirkan.',
+    winCondition: 'Menang bersama Good Team apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
     imagePath: null,
   },
   JOKER: {
@@ -347,10 +421,154 @@ export const ACHIEVEMENT_DEFS: Array<{
   },
 ];
 
+export const ALL_ADVANCED_ROLES: AdvancedRoleId[] = [
+  'GUARDIAN',
+  'DEVIL',
+  'COPIER',
+  'THIEF',
+  'JUDGE',
+  'ENVIOUS',
+];
+
+export const ADVANCED_RELEASE_LABEL = 'TUNGGU PERASMIAN OWNER';
+
+export interface AdvancedRoleMetadata {
+  id: AdvancedRoleId;
+  name: string;
+  team: TeamId;
+  teamCategory: 'GOOD' | 'EVIL' | 'NEUTRAL' | 'TEMPORARY' | 'SHIFTING';
+  teamLabel: string;
+  shortDesc: string;
+  nightOrderLabel: string;
+  powerSummary: string;
+  winCondition: string;
+  imagePath: string;
+  viewOnly?: boolean;
+  releaseLabel?: string;
+}
+
+export const ADVANCED_ROLES_INFO: Record<AdvancedRoleId, AdvancedRoleMetadata> = {
+  GUARDIAN: {
+    id: 'GUARDIAN',
+    name: 'Guardian',
+    team: 'GOOD',
+    teamCategory: 'GOOD',
+    teamLabel: 'Good Team',
+    shortDesc: 'Melindungi seorang pemain setiap malam daripada serangan Killer, tembakan Detective & ramalan Seer.',
+    nightOrderLabel: 'Langkah 2',
+    powerSummary:
+      'Pilih seorang pemain hidup lain setiap malam untuk dilindungi (tidak boleh pilih diri sendiri atau sasaran yang sama berturut-turut). Menghalang Pembunuh, Detektif dan kesan ramalan Peramal — tetapi dipatahkan oleh Shadow Bond Devil.',
+    winCondition: 'Menang bersama Good Team apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
+    imagePath: '/src/assets/images/role_guardian_1798732328127.jpg',
+    viewOnly: false,
+    releaseLabel: ADVANCED_RELEASE_LABEL,
+  },
+  DEVIL: {
+    id: 'DEVIL',
+    name: 'Devil',
+    team: 'EVIL',
+    teamCategory: 'EVIL',
+    teamLabel: 'Evil Team',
+    shortDesc: 'Mengikat seorang mangsa dengan Shadow Bond yang mematahkan perlindungan Guardian.',
+    nightOrderLabel: 'Langkah 3',
+    powerSummary:
+      'Pilih seorang pemain hidup lain sebagai mangsa Shadow Bond. Jika Devil mati, mangsa terikat turut mati — KECUALI jika mangsa itulah yang membunuh Devil secara langsung. Memilih sasaran yang sama dengan Guardian memutuskan perlindungan Guardian malam itu.',
+    winCondition: 'Menang bersama Evil Team apabila 2 Evil hidup & 4 pemain tinggal hidup, atau 1 Evil hidup & 3 pemain tinggal hidup.',
+    imagePath: '/src/assets/images/role_devil_1798732328066.jpg',
+    viewOnly: false,
+    releaseLabel: ADVANCED_RELEASE_LABEL,
+  },
+  COPIER: {
+    id: 'COPIER',
+    name: 'Copier',
+    team: 'NEUTRAL',
+    teamCategory: 'NEUTRAL',
+    teamLabel: 'Neutral Team',
+    shortDesc: 'Menyalin satu sasaran kekal pada malam pertama; mengikut kematian dan keputusan menang/kalah sasaran tersebut.',
+    nightOrderLabel: 'Langkah 9 (Malam 1)',
+    powerSummary:
+      'Pada malam pertama sahaja, pilih seorang pemain secara kekal. Jika sasaran mati, Copier turut mati. Copier mesti disingkirkan sebelum Good Team boleh menang.',
+    winCondition: 'Mengikut keputusan menang atau kalah pemain yang dipilih oleh Copier.',
+    imagePath: '/src/assets/images/role_copier_1798732328086.jpg',
+    viewOnly: false,
+    releaseLabel: ADVANCED_RELEASE_LABEL,
+  },
+  THIEF: {
+    id: 'THIEF',
+    name: 'The Thief',
+    team: 'NEUTRAL',
+    teamCategory: 'TEMPORARY',
+    teamLabel: 'Temporary',
+    shortDesc: 'Mencuri peranan pemain lain pada malam pertama sebelum mengambil alih pasukan dan kuasanya.',
+    nightOrderLabel: 'Langkah 1 (Malam 1)',
+    powerSummary:
+      'Bertindak paling awal pada malam pertama untuk mencuri peranan pemain lain. Pemilik asal menjadi Villager. Jika memilih Villager, kedua-duanya bertukar identiti dan Villager asal pula mengambil giliran mencuri.',
+    winCondition: 'Mengikut syarat kemenangan peranan dan pasukan yang dicuri.',
+    imagePath: '/src/assets/images/role_thief_1798732328503.jpg',
+    viewOnly: false,
+    releaseLabel: ADVANCED_RELEASE_LABEL,
+  },
+  JUDGE: {
+    id: 'JUDGE',
+    name: 'The Judge',
+    team: 'GOOD',
+    teamCategory: 'GOOD',
+    teamLabel: 'Good Team',
+    shortDesc: 'Mengambil alih sistem undian apabila Detektif telah mati serta memutuskan seri tanpa risiko.',
+    nightOrderLabel: 'Fasa Undian (Selepas Detektif Mati)',
+    powerSummary:
+      'Tiada tindakan malam. Apabila Detektif mati, Judge boleh memilih untuk menghakimi seorang pemain semasa undian (sasaran sah: Evil atau Copier). Salah hukum menyebabkan Judge mati; pilih Joker memberi kemenangan Joker. Juga pemutus seri undian.',
+    winCondition: 'Menang bersama Good Team apabila semua Evil Team dan Copier disingkirkan (Joker tidak perlu disingkirkan).',
+    imagePath: '/src/assets/images/role_judge_1798732329893.jpg',
+    viewOnly: false,
+    releaseLabel: ADVANCED_RELEASE_LABEL,
+  },
+  ENVIOUS: {
+    id: 'ENVIOUS',
+    name: 'The Envious',
+    team: 'EVIL',
+    teamCategory: 'SHIFTING',
+    teamLabel: 'Shifting Team',
+    shortDesc: 'Bermula sebagai Evil; selepas 3 malam boleh memilih pemain disayangi dan bertukar ke Good Team.',
+    nightOrderLabel: 'Langkah 8 (Selepas Seer)',
+    powerSummary:
+      'Bermula dalam Keadaan Iri (Evil Team). Selepas 3 malam dalam keadaan ini, pilih seorang pemain hidup untuk menjadi orang disayangi dan bertukar ke Keadaan Cinta (Good Team). Jika orang disayangi mati, kembali ke Evil Team.',
+    winCondition: 'Ditentukan oleh keadaan/pasukan akhir apabila permainan tamat.',
+    imagePath: '/src/assets/images/role_envious_1798732328772.jpg',
+    viewOnly: false,
+    releaseLabel: ADVANCED_RELEASE_LABEL,
+  },
+};
+
+export interface UnifiedRoleMetadata {
+  id: AnyRoleId;
+  name: string;
+  team: TeamId;
+  teamLabel: string;
+  shortDesc: string;
+  nightOrderLabel: string;
+  powerSummary: string;
+  winCondition: string;
+  imagePath: string | null;
+  isAdvanced?: boolean;
+  viewOnly?: boolean;
+  releaseLabel?: string;
+}
+
+export const ALL_ROLES_INFO: Record<AnyRoleId, UnifiedRoleMetadata> = {
+  ...BASIC_ROLES_INFO,
+  GUARDIAN: { ...ADVANCED_ROLES_INFO.GUARDIAN, isAdvanced: true },
+  DEVIL: { ...ADVANCED_ROLES_INFO.DEVIL, isAdvanced: true },
+  COPIER: { ...ADVANCED_ROLES_INFO.COPIER, isAdvanced: true },
+  THIEF: { ...ADVANCED_ROLES_INFO.THIEF, isAdvanced: true },
+  JUDGE: { ...ADVANCED_ROLES_INFO.JUDGE, isAdvanced: true },
+  ENVIOUS: { ...ADVANCED_ROLES_INFO.ENVIOUS, isAdvanced: true },
+};
+
 export const ADVANCE_ROLES_LOCKED = [
-  { id: 'GUARDIAN', name: 'Guardian', team: 'Good Team' as const, status: 'COMING SOON' },
-  { id: 'DEVIL', name: 'Devil', team: 'Evil Team' as const, status: 'COMING SOON' },
-  { id: 'COPIER', name: 'Copier', team: 'Neutral Team' as const, status: 'COMING SOON' },
+  { id: 'GUARDIAN', name: 'Guardian', team: 'Good Team' as const, status: ADVANCED_RELEASE_LABEL },
+  { id: 'DEVIL', name: 'Devil', team: 'Evil Team' as const, status: ADVANCED_RELEASE_LABEL },
+  { id: 'COPIER', name: 'Copier', team: 'Neutral Team' as const, status: ADVANCED_RELEASE_LABEL },
 ];
 
 export interface PublicPlayerView {
@@ -360,8 +578,11 @@ export interface PublicPlayerView {
   alive: boolean;
   avatarIndex: number;
   selectedAvatarId?: string;
-  role?: RoleId;
+  role?: AnyRoleId;
+  originalRole?: AnyRoleId;
   team?: TeamId;
+  teamLabel?: string;
+  enviousState?: 'ENVIOUS' | 'LOVING';
   eliminatedAtRound?: number | null;
   eliminatedReason?: string | null;
 }
@@ -385,10 +606,21 @@ export type MorningOutcomeKind =
   | 'SUCCESS'
   | 'FAILED';
 
+export type AnyNightSequenceRole =
+  | 'THIEF'
+  | 'GUARDIAN'
+  | 'DEVIL'
+  | 'PEMBUNUH'
+  | 'DOKTOR'
+  | 'DETEKTIF'
+  | 'PERAMAL'
+  | 'COPIER'
+  | 'ENVIOUS';
+
 export interface MorningRoleReportItem {
-  role: NightSequenceRole;
-  displayLabel: string; // KILLER, DOCTOR, DETECTIVE, SEER
-  malayName: string; // Pembunuh, Doktor, Detektif, Peramal
+  role: AnyNightSequenceRole;
+  displayLabel: string; // KILLER, DOCTOR, DETECTIVE, SEER, GUARDIAN, etc.
+  malayName: string; // Pembunuh, Doktor, Detektif, Peramal, etc.
   acted: boolean;
   eliminatedBefore: boolean;
   outcomeKind: MorningOutcomeKind;
@@ -405,12 +637,36 @@ export interface VoteTallyItem {
 
 export interface NightActionPrompt {
   active: boolean;
-  role: RoleId;
+  role: AnyRoleId;
   title: string;
   instruction: string;
   canSkip: boolean;
   requiresConfirmToggle?: boolean;
+  requiresPredictionTeam?: boolean;
+  predictionTeams?: Array<'EVIL' | 'NEUTRAL'>;
+  note?: string;
   validTargets: Array<{ id: string; name: string }>;
+}
+
+export interface JudgePromptState {
+  active: boolean;
+  kind: 'DECISION' | 'TIEBREAK';
+  title: string;
+  instruction: string;
+  validTargets: Array<{ id: string; name: string }>;
+}
+
+export interface AdvancedPrivateStatus {
+  doctorSelfHealUsed: boolean;
+  guardianLastTargetName: string | null;
+  devilBondTargetName: string | null;
+  copierTargetName: string | null;
+  thiefHasStolen: boolean;
+  thiefStolenFromName: string | null;
+  enviousState: 'ENVIOUS' | 'LOVING' | null;
+  enviousNightsSpent: number;
+  enviousLovedPlayerName: string | null;
+  enviousBanner?: 'ENTERED_LOVING' | 'LOST_LOVE' | null;
 }
 
 export interface PowerUpClueItem {
@@ -430,6 +686,7 @@ export interface GameSummaryResult {
   userWon: boolean;
   starsEarned: number;
   message: string;
+  copierWinnerName?: string | null;
   newlyUnlockedAchievements: AchievementProgress[];
   updatedProfile: PublicUserProfile;
 }
@@ -439,7 +696,7 @@ export type NightTurnStatus = 'WAITING' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED
 export type NightSequenceRole = 'PEMBUNUH' | 'DOKTOR' | 'DETEKTIF' | 'PERAMAL';
 
 export interface NightTurnItem {
-  role: NightSequenceRole;
+  role: AnyNightSequenceRole;
   displayLabel: string;
   malayName: string;
   status: NightTurnStatus;
@@ -452,6 +709,8 @@ export interface NightTurnItem {
 
 export interface ClientGameState {
   id: string;
+  mode?: GameModeType;
+  selectedAdvancedRoles?: AdvancedRoleId[];
   difficulty: DifficultyId;
   totalPlayers: number;
   rolesVerified: boolean;
@@ -461,8 +720,9 @@ export interface ClientGameState {
   detektifAlive: boolean;
   votingRequired: boolean;
   myPlayerId: string;
-  myRole: RoleId;
+  myRole: AnyRoleId;
   myTeam: TeamId;
+  myTeamLabel?: string;
   myAlive: boolean;
   myNightActionLog: string[];
   myPowerUpClues: PowerUpClueItem[];
@@ -472,18 +732,25 @@ export interface ClientGameState {
   lastMorningSummary: string[];
   lastMorningRoleReports: MorningRoleReportItem[];
   nightTurns: NightTurnItem[];
-  activeNightRole: NightSequenceRole | null;
+  activeNightRole: AnyNightSequenceRole | null;
   nightStepAwaitingHuman: boolean;
   nightStepReadyToAdvance: boolean;
   nightAllTurnsDone: boolean;
   nightTransitionMessage: string | null;
   nightPrompt: NightActionPrompt | null;
+  judgePrompt?: JudgePromptState | null;
+  judgeWaitingForBot?: boolean;
+  judgeStatusNote?: string | null;
+  advancedStatus?: AdvancedPrivateStatus | null;
   canVote: boolean;
   hasVotedThisRound: boolean;
   myVoteTargetId: string | null;
   voteTally: VoteTallyItem[];
   voteOutcomeText: string | null;
   lastVoteEliminatedId: string | null;
+  reportArchive?: GameReportSection[];
+  reportArchiveLocked?: boolean;
+  currentNightReportKey?: string | null;
   result: GameSummaryResult | null;
   createdAt: string;
 }
@@ -507,6 +774,7 @@ export interface BoxOpenResult {
     adsTickets: number;
     roleCard: RoleId | null;
     roleCards?: RoleId[];
+    advancedRoleCard?: AdvancedRoleCardReward | null;
     avatarAwarded?: string | null;
     avatarDuplicateBonusDiamonds?: number;
   };

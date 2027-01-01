@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "users": [
     {
       "id": "e1bfa022-0408-4d56-b960-fff321ee9042",
@@ -25,7 +25,8 @@
       "adsTickets": 0,
       "totalPlaytimeSeconds": 0,
       "activeDays": [
-        "2026-12-30"
+        "2026-12-30",
+        "2027-01-01"
       ],
       "playtimeByDay": {},
       "lastHeartbeatAtMs": null,
@@ -65,6 +66,44 @@
           "probability": 16.5
         }
       },
+      "advancedRoleCharacters": {
+        "GUARDIAN": {
+          "unlocked": true,
+          "level": 1,
+          "cards": 1,
+          "probability": 16.5
+        },
+        "DEVIL": {
+          "unlocked": false,
+          "level": 1,
+          "cards": 0,
+          "probability": 16.5
+        },
+        "COPIER": {
+          "unlocked": false,
+          "level": 1,
+          "cards": 0,
+          "probability": 16.5
+        },
+        "THIEF": {
+          "unlocked": false,
+          "level": 1,
+          "cards": 0,
+          "probability": 16.5
+        },
+        "JUDGE": {
+          "unlocked": false,
+          "level": 1,
+          "cards": 0,
+          "probability": 16.5
+        },
+        "ENVIOUS": {
+          "unlocked": false,
+          "level": 1,
+          "cards": 0,
+          "probability": 16.5
+        }
+      },
       "roleHistory": {
         "totalEligibleGames": 0,
         "counts": {
@@ -95,14 +134,14 @@
       "starterGiftGranted": true,
       "starterGiftVersion": 1,
       "dailyClaims": {
-        "dayKey": "2026-12-30",
+        "dayKey": "2027-01-01",
         "starFreeClaimed": false,
         "starAdClaimed": false,
         "rareBoxFreeClaimed": false,
         "goodBoxFreeClaimed": false
       },
       "dailyTasks": {
-        "dayKey": "2026-12-31",
+        "dayKey": "2027-01-01",
         "counters": {
           "LOGIN": 1,
           "GAMES_PLAYED": 0,
@@ -119,6 +158,8 @@
       "goodBoxLastFreeAt": null,
       "goodBoxFactProgress": 0,
       "goodBoxFactUsedIds": [],
+      "goodBoxAdvCounter": 0,
+      "legendsBoxAdvCounter": 0,
       "boxHistory": [],
       "recentFactIds": [],
       "factRewardSessions": [],
@@ -154,7 +195,8 @@
         "musicVolume": 100,
         "sfxEnabled": true,
         "sfxVolume": 75,
-        "displayMode": "compact"
+        "displayMode": "compact",
+        "language": null
       }
     }
   ],
@@ -164,6 +206,12 @@
       "userId": "e1bfa022-0408-4d56-b960-fff321ee9042",
       "createdAt": "2026-12-30T13:36:35.823Z",
       "expiresAt": "2027-01-06T13:36:35.823Z"
+    },
+    {
+      "tokenHash": "4c78aa34823720e72f6c35c8c5733b144a099b1f9e44ed7caebca339afcd46f7",
+      "userId": "e1bfa022-0408-4d56-b960-fff321ee9042",
+      "createdAt": "2027-01-01T12:45:18.985Z",
+      "expiresAt": "2027-01-08T12:45:18.985Z"
     }
   ]
 }
