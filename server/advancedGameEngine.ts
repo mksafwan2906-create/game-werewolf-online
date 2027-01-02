@@ -216,6 +216,7 @@ export interface AdvancedGameSession {
   thiefHasStolen: boolean;
   thiefStolenFromName: string | null;
   thiefAttemptedIds: Set<string>;
+  thiefFormerHolderIds: Set<string>;
   enviousResetTonightIds: Set<string>;
   // Voting & Judge state
   judgeSubPhase: 'NONE' | 'DECISION' | 'TIEBREAK';
@@ -983,6 +984,7 @@ export function createAdvancedGameSession(
     thiefHasStolen: false,
     thiefStolenFromName: null,
     thiefAttemptedIds: new Set<string>(),
+    thiefFormerHolderIds: new Set<string>(),
     enviousResetTonightIds: new Set<string>(),
     judgeSubPhase: 'NONE',
     judgeDeclinedThisRound: false,
@@ -1197,7 +1199,8 @@ export function executeThiefSteal(
   target: InternalAdvPlayer,
 ): { swappedWithVillager: boolean; stolenRole: AnyRoleId } {
   const lang = getAdvSessionLang(session);
-  session.thiefAttemptedIds.add(thief.id);
+  session.thiefAttemptedIds.add(target.id);
+  session.thiefFormerHolderIds.add(thief.id);
 
   if (target.role === 'VILLAGER') {
     // Exchange identities — original Villager becomes The Thief and gets to steal!
@@ -1244,7 +1247,10 @@ export function executeThiefSteal(
 
     // Check if there is any non-attempted living player left for new Thief
     const anyLeft = getLiving(session).some(
-      (p) => p.id !== target.id && !session.thiefAttemptedIds.has(p.id),
+      (p) =>
+        p.id !== target.id &&
+        !session.thiefAttemptedIds.has(p.id) &&
+        !session.thiefFormerHolderIds.has(p.id),
     );
     if (!anyLeft) {
       session.thiefHasStolen = true;
@@ -1254,15 +1260,23 @@ export function executeThiefSteal(
 
   // Non-Villager special role: Thief steals it permanently, owner becomes Villager!
   const stolenRole = target.role;
-  const stolenTeam = target.team;
 
   thief.role = stolenRole;
-  thief.team = stolenTeam;
   if (stolenRole === 'ENVIOUS') {
+    thief.team = 'EVIL';
     thief.enviousState = 'ENVIOUS';
     thief.enviousNightsSpent = 0;
     thief.enviousLovedPlayerId = null;
     thief.enviousBanner = null;
+  } else {
+    thief.team = roleToInitialTeam(stolenRole);
+    thief.enviousState = null;
+    thief.enviousNightsSpent = 0;
+    thief.enviousLovedPlayerId = null;
+    thief.enviousBanner = null;
+  }
+  if (stolenRole === 'COPIER') {
+    session.copierTargetId = null;
   }
 
   target.role = 'VILLAGER';
@@ -1313,10 +1327,12 @@ function getValidTargetsForRole(
 ): InternalAdvPlayer[] {
   const living = getLiving(session);
   if (role === 'THIEF') {
-    const others = living.filter(
-      (p) => p.id !== actor.id && !session.thiefAttemptedIds.has(p.id),
+    return living.filter(
+      (p) =>
+        p.id !== actor.id &&
+        !session.thiefAttemptedIds.has(p.id) &&
+        !session.thiefFormerHolderIds.has(p.id),
     );
-    return others.length > 0 ? others : living.filter((p) => p.id !== actor.id);
   }
   if (role === 'GUARDIAN') {
     const eligible = living.filter(
@@ -2567,16 +2583,32 @@ export function submitAdvancedHumanNightAction(
     advanceAdvancedNightTurnStep(session);
     return { ok: true };
   }
+  if (session.nightTurnStatuses[activeRole] !== 'IN_PROGRESS') {
+    return {
+      ok: false,
+      error: formatRoleReport(
+        lang,
+        'Tindakan untuk peranan ini sudah dihantar.',
+        'Action for this role has already been submitted.',
+      ),
+    };
+  }
 
   if (activeRole === 'THIEF') {
     const target = getById(session, action.targetId);
-    if (!target || !target.alive || target.id === human.id) {
+    if (
+      !target ||
+      !target.alive ||
+      target.id === human.id ||
+      session.thiefAttemptedIds.has(target.id) ||
+      session.thiefFormerHolderIds.has(target.id)
+    ) {
       return {
         ok: false,
         error: formatRoleReport(
           lang,
-          'Sila pilih seorang pemain hidup lain untuk dicuri role.',
-          'Please select another living player to steal from.',
+          'Sila pilih seorang pemain hidup lain yang sah untuk dicuri role.',
+          'Please select another valid living player to steal from.',
         ),
       };
     }

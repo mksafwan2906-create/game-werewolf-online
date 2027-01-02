@@ -99,7 +99,14 @@ export function OnlineGameScreen({
   useEffect(() => {
     setSelectedTarget('');
     setJudgeTarget('');
-  }, [snapshot.phase, snapshot.round, snapshot.activeNightRole, snapshot.judgePrompt?.kind]);
+  }, [
+    snapshot.phase,
+    snapshot.round,
+    snapshot.activeNightRole,
+    snapshot.myRole,
+    snapshot.nightPrompt?.role,
+    snapshot.judgePrompt?.kind,
+  ]);
 
   useEffect(() => {
     if (snapshot.myAlive) {

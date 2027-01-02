@@ -1634,6 +1634,16 @@ export function submitHumanNightAction(
     advanceNightTurnStep(session);
     return { ok: true };
   }
+  if (session.nightTurnStatuses[activeRole] !== 'IN_PROGRESS') {
+    return {
+      ok: false,
+      error: formatRoleReport(
+        lang,
+        'Tindakan untuk peranan ini sudah dihantar.',
+        'Action for this role has already been submitted.',
+      ),
+    };
+  }
 
   if (human.role === 'PERAMAL') {
     if (action.skip) {

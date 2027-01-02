@@ -212,7 +212,8 @@ interface PendingNightChoice {
   seerPredictedTeam: 'EVIL' | 'NEUTRAL' | null;
   enviousTargetId: string | null;
   copierTargetId: string | null;
-  submittedSeatIds: Set<string>;
+  submittedSeatRoles: Set<string>;
+  completedNightRoles: Set<AnyNightSequenceRole>;
 }
 
 interface MatchState {
@@ -239,6 +240,8 @@ interface MatchState {
   copierOwnerSeatId: string | null;
   thiefHasStolen: boolean;
   thiefAttemptedSeatIds: string[];
+  thiefFormerSeatIds: string[];
+  thiefFinalSeatId: string | null;
   thiefStolenFromName: string | null;
   enviousResetTonightIds: string[];
   // Judge state during voting
@@ -261,6 +264,7 @@ interface MatchState {
   copierWinnerName: string | null;
   rewardsByUserId: Record<string, { starsEarned: number; diamondsEarned: number; userWon: boolean }>;
   // Internal killer/attack tracking for morning role reports
+  killerAttackResolvedThisNight: boolean;
   killerShotBlockedByGuardian: boolean;
   killerShotSavedByDoctor: boolean;
   killerTargetRole: AnyRoleId | null;
@@ -834,8 +838,51 @@ function createEmptyNightChoice(): PendingNightChoice {
     seerPredictedTeam: null,
     enviousTargetId: null,
     copierTargetId: null,
-    submittedSeatIds: new Set<string>(),
+    submittedSeatRoles: new Set<string>(),
+    completedNightRoles: new Set<AnyNightSequenceRole>(),
   };
+}
+
+function makeSeatRoleKey(seatId: string, role: AnyNightSequenceRole): string {
+  return `${seatId}:${role}`;
+}
+
+function hasSubmittedRoleAction(
+  match: MatchState,
+  seatId: string,
+  role: AnyNightSequenceRole,
+): boolean {
+  return (
+    match.pendingNight.submittedSeatRoles.has(makeSeatRoleKey(seatId, role)) ||
+    match.pendingNight.completedNightRoles.has(role)
+  );
+}
+
+function markRoleActionSubmitted(
+  match: MatchState,
+  seatId: string,
+  role: AnyNightSequenceRole,
+): void {
+  match.pendingNight.submittedSeatRoles.add(makeSeatRoleKey(seatId, role));
+  match.pendingNight.completedNightRoles.add(role);
+}
+
+function isNightRolePending(match: MatchState, role: AnyNightSequenceRole): boolean {
+  const idx = match.nightSequence.indexOf(role);
+  if (idx < 0 || idx < match.nightTurnIndex) return false;
+  const status = match.nightTurnStatuses[role];
+  return status !== 'COMPLETED' && status !== 'SKIPPED';
+}
+
+function getEligibleThiefTargets(room: OnlineRoom, actor: RoomSeat): RoomSeat[] {
+  const m = room.match;
+  if (!m) return [];
+  return getLivingSeats(room).filter(
+    (p) =>
+      p.id !== actor.id &&
+      !m.thiefAttemptedSeatIds.includes(p.id) &&
+      !m.thiefFormerSeatIds.includes(p.id),
+  );
 }
 
 function buildVoiceParticipantsForViewer(
@@ -867,7 +914,8 @@ function buildNightPromptForSeat(room: OnlineRoom, seat: RoomSeat): NightActionP
   if (!m || m.phase !== 'NIGHT_ACTION' || !seat.alive || !seat.role) return null;
   const activeRole = m.nightSequence[m.nightTurnIndex];
   if (!activeRole || activeRole !== seat.role) return null;
-  if (m.pendingNight.submittedSeatIds.has(seat.id)) return null;
+  if (!isNightRolePending(m, activeRole)) return null;
+  if (hasSubmittedRoleAction(m, seat.id, activeRole)) return null;
 
   const living = getLivingSeats(room);
   const others = living
@@ -876,9 +924,7 @@ function buildNightPromptForSeat(room: OnlineRoom, seat: RoomSeat): NightActionP
 
   switch (activeRole) {
     case 'THIEF': {
-      const valid = living
-        .filter((p) => p.id !== seat.id && !m.thiefAttemptedSeatIds.includes(p.id))
-        .map((p) => ({ id: p.id, name: p.name }));
+      const valid = getEligibleThiefTargets(room, seat).map((p) => ({ id: p.id, name: p.name }));
       return {
         active: true,
         role: 'THIEF',
@@ -1065,12 +1111,12 @@ function buildAdvancedPrivateStatus(room: OnlineRoom, seat: RoomSeat): AdvancedP
     ? getSeatById(room, seat.enviousLovedPlayerId)?.name ?? null
     : null;
   return {
-    doctorSelfHealUsed: m.doctorSelfHealUsed,
+    doctorSelfHealUsed: seat.role === 'DOKTOR' ? m.doctorSelfHealUsed : false,
     guardianLastTargetName: seat.role === 'GUARDIAN' ? guardianLast : null,
     devilBondTargetName: seat.role === 'DEVIL' ? devilBond : null,
     copierTargetName: seat.role === 'COPIER' ? copierTarget : null,
     thiefHasStolen: m.thiefHasStolen,
-    thiefStolenFromName: seat.role === 'THIEF' || seat.originalRole === 'THIEF' ? m.thiefStolenFromName : null,
+    thiefStolenFromName: m.thiefFinalSeatId === seat.id ? m.thiefStolenFromName : null,
     enviousState: seat.role === 'ENVIOUS' ? seat.enviousState ?? 'ENVIOUS' : null,
     enviousNightsSpent: seat.role === 'ENVIOUS' ? seat.enviousNightsSpent : 0,
     enviousLovedPlayerName: seat.role === 'ENVIOUS' ? lovedName : null,
@@ -1250,7 +1296,10 @@ export function buildRoomSnapshotForUser(room: OnlineRoom, userId: string): Onli
     activeNightRole,
     nightAllTurnsDone: m ? m.nightAllTurnsDone : false,
     nightPrompt: buildNightPromptForSeat(room, viewer),
-    nightActionSubmitted: m ? m.pendingNight.submittedSeatIds.has(viewer.id) : false,
+    nightActionSubmitted:
+      m && activeNightRole && viewer.role === activeNightRole
+        ? hasSubmittedRoleAction(m, viewer.id, activeNightRole)
+        : false,
     lastMorningRoleReports: m ? m.lastMorningRoleReports : [],
     detektifAlive: Boolean(getLivingSeatByRole(room, 'DETEKTIF')),
     judgePrompt: buildJudgePromptForSeat(room, viewer),
@@ -1531,6 +1580,7 @@ function startNightRound(room: OnlineRoom): void {
   m.guardianBrokenByDevilThisNight = false;
   m.devilBondTargetId = null;
   m.enviousResetTonightIds = [];
+  m.killerAttackResolvedThisNight = false;
   m.killerShotBlockedByGuardian = false;
   m.killerShotSavedByDoctor = false;
   m.killerTargetRole = null;
@@ -1600,6 +1650,12 @@ function advanceToCurrentNightTurn(room: OnlineRoom): void {
       `${getRoleMalayLabel(role)} telah tersingkir sebelum gilirannya.`,
       { acted: false, eliminatedBefore: true },
     );
+    // If Doctor is dead/missing, Killer's pending attack MUST still resolve before Detective!
+    if (role === 'DOKTOR') {
+      const nightKey = m.currentNightReportKey || `night_${m.round}`;
+      resolveKillerAttack(room, nightKey, `Laporan Malam ${m.round}`, `Night ${m.round} Report`);
+      if (checkOnlineVictory(room)) return;
+    }
     const delay = pickPureBotNightTurnMs(true);
     m.phaseEndsAtMs = Date.now() + delay;
     broadcastRoomState(room);
@@ -1642,7 +1698,7 @@ function autoSubmitForSeat(room: OnlineRoom, seat: RoomSeat, role: AnyNightSeque
   const livingOthers = getLivingSeats(room).filter((p) => p.id !== seat.id);
   switch (role) {
     case 'THIEF': {
-      const valid = livingOthers.filter((p) => !m.thiefAttemptedSeatIds.includes(p.id));
+      const valid = getEligibleThiefTargets(room, seat);
       applyNightAction(room, seat, {
         skip: valid.length === 0,
         targetId: valid.length > 0 ? pickRandom(valid).id : null,
@@ -1676,7 +1732,7 @@ function autoSubmitForSeat(room: OnlineRoom, seat: RoomSeat, role: AnyNightSeque
       break;
     }
     case 'DETEKTIF': {
-      if (livingOthers.length === 0 || (seat.isHuman && true)) {
+      if (livingOthers.length === 0 || seat.isHuman) {
         applyNightAction(room, seat, { skip: true, targetId: null });
       } else {
         const shootRoll = randomInt(100);
@@ -1794,6 +1850,96 @@ function applyImmediateDeaths(
   return { eliminations: res.eliminations, anyDead: res.eliminations.length > 0 };
 }
 
+function resolveKillerAttack(
+  room: OnlineRoom,
+  nightKey: string,
+  nightTitleMs: string,
+  nightTitleEn: string,
+): void {
+  const m = room.match;
+  if (!m || m.killerAttackResolvedThisNight) return;
+  const killerTargetId = m.pendingNight.killerTargetId;
+  if (!killerTargetId) {
+    m.killerAttackResolvedThisNight = true;
+    return;
+  }
+  m.killerAttackResolvedThisNight = true;
+
+  const kTarget = getSeatById(room, killerTargetId);
+  const protectedByGuardian = m.guardianCurrentProtectedId === killerTargetId;
+  const savedByDoctor = m.pendingNight.doctorTargetId === killerTargetId;
+  const targetRoleMs = getRoleMalayLabel(kTarget?.role ?? 'VILLAGER');
+  const targetRoleEn = getRoleDisplayLabel(kTarget?.role ?? 'VILLAGER');
+  const killerSeat = getLivingSeatByRole(room, 'PEMBUNUH');
+  const doctorAlive = Boolean(getLivingSeatByRole(room, 'DOKTOR'));
+
+  if (protectedByGuardian) {
+    m.killerShotBlockedByGuardian = true;
+    pushMorningRoleReport(m, 'PEMBUNUH', 'SAVED', 'DIHALANG', `Serangan Pembunuh ke atas ${targetRoleMs} dihalang oleh Guardian.`, { acted: true });
+    if (doctorAlive) {
+      pushMorningRoleReport(m, 'DOKTOR', 'ACTION', 'BERTINDAK', 'Doktor telah menyelesaikan rawatan malam ini.', { acted: true });
+    }
+    addReportEvent(m, {
+      key: nightKey,
+      dedupeKey: `${nightKey}:killer:guardian`,
+      round: m.round,
+      phaseType: 'NIGHT',
+      titleMs: nightTitleMs,
+      titleEn: nightTitleEn,
+      role: 'GUARDIAN',
+      kind: 'BLOCK',
+      textMs: `Guardian menghalang serangan Pembunuh ke atas ${targetRoleMs}.`,
+      textEn: `Guardian blocked the Killer's attack on ${targetRoleEn}.`,
+    });
+  } else if (savedByDoctor) {
+    m.killerShotSavedByDoctor = true;
+    pushMorningRoleReport(m, 'PEMBUNUH', 'SAVED', 'DISELAMATKAN', `Serangan Pembunuh ke atas ${targetRoleMs} berjaya diselamatkan oleh Doktor.`, { acted: true });
+    pushMorningRoleReport(m, 'DOKTOR', 'SAVED', 'BERJAYA', `Doktor berjaya menyelamatkan ${targetRoleMs} daripada serangan Pembunuh.`, { acted: true });
+    addReportEvent(m, {
+      key: nightKey,
+      dedupeKey: `${nightKey}:killer:saved`,
+      round: m.round,
+      phaseType: 'NIGHT',
+      titleMs: nightTitleMs,
+      titleEn: nightTitleEn,
+      role: 'DOKTOR',
+      kind: 'SAVE',
+      textMs: `Doktor menyelamatkan ${targetRoleMs} daripada serangan Pembunuh.`,
+      textEn: `Doctor saved ${targetRoleEn} from the Killer's attack.`,
+    });
+  } else if (kTarget && kTarget.alive) {
+    m.killerEliminatedVictim = true;
+    applyImmediateDeaths(
+      room,
+      {
+        victimId: kTarget.id,
+        reasonMs: 'Disingkirkan oleh Pembunuh pada waktu malam.',
+        reasonEn: 'Eliminated by the Killer at night.',
+        directKillerId: killerSeat?.id ?? null,
+      },
+      nightKey,
+      nightTitleMs,
+      nightTitleEn,
+    );
+    pushMorningRoleReport(m, 'PEMBUNUH', 'ELIMINATED', 'MENYINGKIRKAN', `Pembunuh berjaya menyingkirkan ${targetRoleMs}.`, { acted: true });
+    if (doctorAlive) {
+      pushMorningRoleReport(m, 'DOKTOR', 'ACTION', 'TERLEPAS', 'Doktor tidak dapat menyelamatkan mangsa Pembunuh malam ini.', { acted: true });
+    }
+    addReportEvent(m, {
+      key: nightKey,
+      dedupeKey: `${nightKey}:killer:kill`,
+      round: m.round,
+      phaseType: 'NIGHT',
+      titleMs: nightTitleMs,
+      titleEn: nightTitleEn,
+      role: 'PEMBUNUH',
+      kind: 'KILL',
+      textMs: `Pembunuh telah menyingkirkan ${targetRoleMs}.`,
+      textEn: `Killer eliminated ${targetRoleEn}.`,
+    });
+  }
+}
+
 function applyNightAction(
   room: OnlineRoom,
   seat: RoomSeat,
@@ -1809,11 +1955,14 @@ function applyNightAction(
     return { ok: false, error: 'Bukan fasa tindakan malam.' };
   }
   const activeRole = m.nightSequence[m.nightTurnIndex];
-  if (!seat.alive || seat.role !== activeRole) {
+  if (!activeRole || !seat.alive || seat.role !== activeRole) {
     return { ok: false, error: 'Bukan giliran anda buat masa ini.' };
   }
-  if (m.pendingNight.submittedSeatIds.has(seat.id)) {
-    return { ok: false, error: 'Anda sudah menghantar tindakan malam ini.' };
+  if (!isNightRolePending(m, activeRole)) {
+    return { ok: false, error: 'Giliran peranan ini sudah tamat atau telah berlalu.' };
+  }
+  if (hasSubmittedRoleAction(m, seat.id, activeRole)) {
+    return { ok: false, error: 'Anda sudah menghantar tindakan untuk peranan ini malam ini.' };
   }
 
   const nightKey = m.currentNightReportKey || `night_${m.round}`;
@@ -1822,27 +1971,52 @@ function applyNightAction(
   const target = input.targetId ? getSeatById(room, input.targetId) : undefined;
 
   if (activeRole === 'THIEF') {
+    const eligibleTargets = getEligibleThiefTargets(room, seat);
     if (input.skip || !target) {
+      if (eligibleTargets.length > 0) {
+        return { ok: false, error: 'The Thief mesti memilih seorang pemain lain untuk mencuri peranan.' };
+      }
       m.thiefHasStolen = true;
-      pushMorningRoleReport(m, 'THIEF', 'NO_ACTION', 'TIADA TINDAKAN', 'The Thief tidak mencuri peranan.', { acted: true });
-      m.pendingNight.submittedSeatIds.add(seat.id);
+      pushMorningRoleReport(m, 'THIEF', 'NO_ACTION', 'TIADA TINDAKAN', 'The Thief tidak mempunyai sasaran yang sah.', { acted: true });
+      markRoleActionSubmitted(m, seat.id, 'THIEF');
       m.nightTurnStatuses.THIEF = 'COMPLETED';
     } else {
-      if (!target.alive || target.id === seat.id || m.thiefAttemptedSeatIds.includes(target.id)) {
+      if (
+        !target.alive ||
+        target.id === seat.id ||
+        m.thiefAttemptedSeatIds.includes(target.id) ||
+        m.thiefFormerSeatIds.includes(target.id)
+      ) {
         return { ok: false, error: 'Sasaran The Thief tidak sah.' };
       }
-      m.thiefAttemptedSeatIds.push(seat.id);
+      // Track the SELECTED target (not Thief's own seat) AND record former Thief seat to prevent swap loops.
+      if (!m.thiefAttemptedSeatIds.includes(target.id)) {
+        m.thiefAttemptedSeatIds.push(target.id);
+      }
+      if (!m.thiefFormerSeatIds.includes(seat.id)) {
+        m.thiefFormerSeatIds.push(seat.id);
+      }
+
       if (target.role === 'VILLAGER') {
-        // Swap with Villager -> original Villager becomes Thief and steals NEXT!
-        const thiefOrig = seat.role;
-        const targetOrig = target.role;
+        // Swap with Villager -> original Villager becomes Thief and steals NEXT if eligible targets remain.
         seat.role = 'VILLAGER';
         seat.team = 'GOOD';
-        seat.originalRole = thiefOrig;
+        seat.originalRole = 'THIEF';
+        seat.enviousState = null;
+        seat.enviousNightsSpent = 0;
+        seat.enviousLovedPlayerId = null;
+        seat.enviousBanner = null;
+
         target.role = 'THIEF';
         target.team = 'NEUTRAL';
-        target.originalRole = targetOrig;
+        target.originalRole = 'VILLAGER';
+        target.enviousState = null;
+        target.enviousNightsSpent = 0;
+        target.enviousLovedPlayerId = null;
+        target.enviousBanner = null;
+
         m.thiefStolenFromName = null;
+        m.thiefFinalSeatId = target.id;
         addReportEvent(m, {
           key: nightKey,
           round: m.round,
@@ -1863,6 +2037,18 @@ function applyNightAction(
           'The Thief bertukar identiti dengan Penduduk.',
           { acted: true },
         );
+
+        const remainingForNewThief = getEligibleThiefTargets(room, target);
+        if (remainingForNewThief.length === 0) {
+          m.thiefHasStolen = true;
+          markRoleActionSubmitted(m, target.id, 'THIEF');
+          m.nightTurnStatuses.THIEF = 'COMPLETED';
+          m.nightStepAwaitingHuman = false;
+          m.nightTurnIndex += 1;
+          broadcastRoomState(room);
+          advanceToCurrentNightTurn(room);
+          return { ok: true };
+        }
         // Immediately re-run THIEF turn for the newly-swapped Villager (without advancing index)
         broadcastRoomState(room);
         advanceToCurrentNightTurn(room);
@@ -1871,16 +2057,34 @@ function applyNightAction(
         const stolenRole = target.role!;
         seat.originalRole = 'THIEF';
         seat.role = stolenRole;
-        seat.team = getRoleTeam(stolenRole, target.enviousState);
         if (stolenRole === 'ENVIOUS') {
+          seat.team = 'EVIL';
           seat.enviousState = 'ENVIOUS';
           seat.enviousNightsSpent = 0;
           seat.enviousLovedPlayerId = null;
+          seat.enviousBanner = null;
+        } else {
+          seat.team = getRoleTeam(stolenRole, null);
+          seat.enviousState = null;
+          seat.enviousNightsSpent = 0;
+          seat.enviousLovedPlayerId = null;
+          seat.enviousBanner = null;
         }
+        if (stolenRole === 'COPIER') {
+          m.copierTargetId = null;
+          m.copierOwnerSeatId = null;
+        }
+
         target.originalRole = stolenRole;
         target.role = 'VILLAGER';
         target.team = 'GOOD';
+        target.enviousState = null;
+        target.enviousNightsSpent = 0;
+        target.enviousLovedPlayerId = null;
+        target.enviousBanner = null;
+
         m.thiefHasStolen = true;
+        m.thiefFinalSeatId = seat.id;
         m.thiefStolenFromName = target.name;
         addReportEvent(m, {
           key: nightKey,
@@ -1902,7 +2106,9 @@ function applyNightAction(
           'The Thief telah mencuri satu peranan malam ini.',
           { acted: true },
         );
-        m.pendingNight.submittedSeatIds.add(seat.id);
+        // Mark ONLY the THIEF action as submitted so the transformed player can act later
+        // when their newly acquired role's scheduled night turn arrives.
+        markRoleActionSubmitted(m, seat.id, 'THIEF');
         m.nightTurnStatuses.THIEF = 'COMPLETED';
       }
     }
@@ -1938,7 +2144,7 @@ function applyNightAction(
         { acted: true },
       );
     }
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'GUARDIAN');
     m.nightTurnStatuses.GUARDIAN = 'COMPLETED';
   } else if (activeRole === 'DEVIL') {
     if (input.skip || !target) {
@@ -1968,7 +2174,7 @@ function applyNightAction(
       }
       pushMorningRoleReport(m, 'DEVIL', 'ACTION', 'SHADOW BOND', 'Devil telah mengikat satu sasaran dengan Shadow Bond.', { acted: true });
     }
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'DEVIL');
     m.nightTurnStatuses.DEVIL = 'COMPLETED';
   } else if (activeRole === 'PEMBUNUH') {
     if (!target || !target.alive || target.id === seat.id) {
@@ -1976,7 +2182,7 @@ function applyNightAction(
     }
     m.pendingNight.killerTargetId = target.id;
     m.killerTargetRole = target.role ?? 'VILLAGER';
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'PEMBUNUH');
     m.nightTurnStatuses.PEMBUNUH = 'COMPLETED';
   } else if (activeRole === 'DOKTOR') {
     if (!target || !target.alive) {
@@ -1989,82 +2195,12 @@ function applyNightAction(
       m.doctorSelfHealUsed = true;
     }
     m.pendingNight.doctorTargetId = target.id;
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'DOKTOR');
     m.nightTurnStatuses.DOKTOR = 'COMPLETED';
 
     // Resolve Killer vs Doctor + Guardian immediately after Doctor acts (BEFORE Detective!)
-    const killerTargetId = m.pendingNight.killerTargetId;
-    if (killerTargetId) {
-      const kTarget = getSeatById(room, killerTargetId);
-      const protectedByGuardian = m.guardianCurrentProtectedId === killerTargetId;
-      const savedByDoctor = m.pendingNight.doctorTargetId === killerTargetId;
-      const targetRoleMs = getRoleMalayLabel(kTarget?.role ?? 'VILLAGER');
-      const targetRoleEn = getRoleDisplayLabel(kTarget?.role ?? 'VILLAGER');
-      const killerSeat = getLivingSeatByRole(room, 'PEMBUNUH');
-
-      if (protectedByGuardian) {
-        m.killerShotBlockedByGuardian = true;
-        pushMorningRoleReport(m, 'PEMBUNUH', 'SAVED', 'DIHALANG', `Serangan Pembunuh ke atas ${targetRoleMs} dihalang oleh Guardian.`, { acted: true });
-        pushMorningRoleReport(m, 'DOKTOR', 'ACTION', 'BERTINDAK', 'Doktor telah menyelesaikan rawatan malam ini.', { acted: true });
-        addReportEvent(m, {
-          key: nightKey,
-          dedupeKey: `${nightKey}:killer:guardian`,
-          round: m.round,
-          phaseType: 'NIGHT',
-          titleMs: nightTitleMs,
-          titleEn: nightTitleEn,
-          role: 'GUARDIAN',
-          kind: 'BLOCK',
-          textMs: `Guardian menghalang serangan Pembunuh ke atas ${targetRoleMs}.`,
-          textEn: `Guardian blocked the Killer's attack on ${targetRoleEn}.`,
-        });
-      } else if (savedByDoctor) {
-        m.killerShotSavedByDoctor = true;
-        pushMorningRoleReport(m, 'PEMBUNUH', 'SAVED', 'DISELAMATKAN', `Serangan Pembunuh ke atas ${targetRoleMs} berjaya diselamatkan oleh Doktor.`, { acted: true });
-        pushMorningRoleReport(m, 'DOKTOR', 'SAVED', 'BERJAYA', `Doktor berjaya menyelamatkan ${targetRoleMs} daripada serangan Pembunuh.`, { acted: true });
-        addReportEvent(m, {
-          key: nightKey,
-          dedupeKey: `${nightKey}:killer:saved`,
-          round: m.round,
-          phaseType: 'NIGHT',
-          titleMs: nightTitleMs,
-          titleEn: nightTitleEn,
-          role: 'DOKTOR',
-          kind: 'SAVE',
-          textMs: `Doktor menyelamatkan ${targetRoleMs} daripada serangan Pembunuh.`,
-          textEn: `Doctor saved ${targetRoleEn} from the Killer's attack.`,
-        });
-      } else if (kTarget && kTarget.alive) {
-        m.killerEliminatedVictim = true;
-        applyImmediateDeaths(
-          room,
-          {
-            victimId: kTarget.id,
-            reasonMs: 'Disingkirkan oleh Pembunuh pada waktu malam.',
-            reasonEn: 'Eliminated by the Killer at night.',
-            directKillerId: killerSeat?.id ?? null,
-          },
-          nightKey,
-          nightTitleMs,
-          nightTitleEn,
-        );
-        pushMorningRoleReport(m, 'PEMBUNUH', 'ELIMINATED', 'MENYINGKIRKAN', `Pembunuh berjaya menyingkirkan ${targetRoleMs}.`, { acted: true });
-        pushMorningRoleReport(m, 'DOKTOR', 'ACTION', 'TERLEPAS', 'Doktor tidak dapat menyelamatkan mangsa Pembunuh malam ini.', { acted: true });
-        addReportEvent(m, {
-          key: nightKey,
-          dedupeKey: `${nightKey}:killer:kill`,
-          round: m.round,
-          phaseType: 'NIGHT',
-          titleMs: nightTitleMs,
-          titleEn: nightTitleEn,
-          role: 'PEMBUNUH',
-          kind: 'KILL',
-          textMs: `Pembunuh telah menyingkirkan ${targetRoleMs}.`,
-          textEn: `Killer eliminated ${targetRoleEn}.`,
-        });
-        if (checkOnlineVictory(room)) return { ok: true };
-      }
-    }
+    resolveKillerAttack(room, nightKey, nightTitleMs, nightTitleEn);
+    if (checkOnlineVictory(room)) return { ok: true };
   } else if (activeRole === 'DETEKTIF') {
     if (input.skip || !target) {
       pushMorningRoleReport(m, 'DETEKTIF', 'NO_ACTION', 'TIADA TEMBAKAN', 'Detektif memilih untuk tidak menembak malam ini.', { acted: true });
@@ -2153,7 +2289,7 @@ function applyNightAction(
         if (checkOnlineVictory(room)) return { ok: true };
       }
     }
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'DETEKTIF');
     m.nightTurnStatuses.DETEKTIF = 'COMPLETED';
   } else if (activeRole === 'PERAMAL') {
     const wantsPredict = Boolean(!input.skip && input.wantsPredict !== false && target);
@@ -2251,7 +2387,7 @@ function applyNightAction(
         }
       }
     }
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'PERAMAL');
     m.nightTurnStatuses.PERAMAL = 'COMPLETED';
   } else if (activeRole === 'ENVIOUS') {
     const state = seat.enviousState ?? 'ENVIOUS';
@@ -2292,7 +2428,7 @@ function applyNightAction(
     } else {
       pushMorningRoleReport(m, 'ENVIOUS', 'NO_ACTION', 'KEKAL IRI', 'The Envious memilih kekal dalam Keadaan Iri.', { acted: true });
     }
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'ENVIOUS');
     m.nightTurnStatuses.ENVIOUS = 'COMPLETED';
   } else if (activeRole === 'COPIER') {
     if (!target || !target.alive || target.id === seat.id) {
@@ -2313,7 +2449,7 @@ function applyNightAction(
       textEn: `Copier locked their permanent target (${getRoleDisplayLabel(target.role ?? 'VILLAGER')}).`,
       hiddenDuringGame: true,
     });
-    m.pendingNight.submittedSeatIds.add(seat.id);
+    markRoleActionSubmitted(m, seat.id, 'COPIER');
     m.nightTurnStatuses.COPIER = 'COMPLETED';
   }
 
@@ -2322,6 +2458,7 @@ function applyNightAction(
   m.nightTurnIndex += 1;
   broadcastRoomState(room);
   scheduleRoomTimer(room, 650, () => {
+    if (!room.match || room.match.phase !== 'NIGHT_ACTION') return;
     advanceToCurrentNightTurn(room);
   });
   return { ok: true };
@@ -2891,6 +3028,8 @@ function startOnlineMatch(room: OnlineRoom): { ok: true } | { ok: false; error: 
     copierOwnerSeatId: null,
     thiefHasStolen: false,
     thiefAttemptedSeatIds: [],
+    thiefFormerSeatIds: [],
+    thiefFinalSeatId: null,
     thiefStolenFromName: null,
     enviousResetTonightIds: [],
     judgeSubPhase: 'NONE',
@@ -2908,6 +3047,7 @@ function startOnlineMatch(room: OnlineRoom): { ok: true } | { ok: false; error: 
     winnerReason: null,
     copierWinnerName: null,
     rewardsByUserId: {},
+    killerAttackResolvedThisNight: false,
     killerShotBlockedByGuardian: false,
     killerShotSavedByDoctor: false,
     killerTargetRole: null,
@@ -3154,7 +3294,7 @@ function handleWsMessage(conn: ClientConnection, raw: string): void {
         msg.selectedAdvancedRoles !== undefined ? msg.selectedAdvancedRoles : room.selectedAdvancedRoles;
       const nextMax = msg.maxPlayers !== undefined ? Number(msg.maxPlayers) : room.maxPlayers;
 
-      const val = validateRoomSettings(room.creatorUserId, nextType, nextMode, nextMax, nextAdvRoles);
+      const val = validateRoomSettings(seat.userId || room.hostUserId, nextType, nextMode, nextMax, nextAdvRoles);
       if (!val.ok) {
         sendJson(conn.ws, { type: 'error', message: val.error });
         return;
@@ -3712,6 +3852,37 @@ export const __onlineTestInternals = {
     const seat = room ? getSeatByUserId(room, userId) : undefined;
     if (!room || !seat) return { ok: false as const, error: 'Missing room/seat' };
     return handleJudgeAction(room, seat, input);
+  },
+  startNightRound: (roomId: string) => {
+    const room = roomsById.get(roomId);
+    if (room) startNightRound(room);
+  },
+  advanceToCurrentNightTurn: (roomId: string) => {
+    const room = roomsById.get(roomId);
+    if (room) advanceToCurrentNightTurn(room);
+  },
+  autoSubmitForSeat: (roomId: string, seatId: string, role: AnyNightSequenceRole) => {
+    const room = roomsById.get(roomId);
+    const seat = room ? getSeatById(room, seatId) : undefined;
+    if (room && seat) autoSubmitForSeat(room, seat, role);
+  },
+  applyNightActionBySeat: (
+    roomId: string,
+    seatId: string,
+    input: { skip?: boolean; targetId?: string | null; wantsPredict?: boolean; predictedTeam?: 'EVIL' | 'NEUTRAL' | null },
+  ) => {
+    const room = roomsById.get(roomId);
+    const seat = room ? getSeatById(room, seatId) : undefined;
+    if (!room || !seat) return { ok: false as const, error: 'Missing room/seat' };
+    return applyNightAction(room, seat, input);
+  },
+  startVotingPhase: (roomId: string) => {
+    const room = roomsById.get(roomId);
+    if (room) startVotingPhase(room);
+  },
+  buildSnapshot: (roomId: string, userId: string) => {
+    const room = roomsById.get(roomId);
+    return room ? buildRoomSnapshotForUser(room, userId) : null;
   },
   resetAll: () => {
     for (const room of roomsById.values()) clearRoomTimers(room);
