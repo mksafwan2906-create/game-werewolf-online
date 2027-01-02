@@ -1,6 +1,6 @@
 {
-  "name": "Remix WEREWOLF: THE BROKEN ROLES",
-  "description": "Permainan misteri dan strategi dark fantasy Bahasa Melayu bersama BOT dengan sistem peranan rahsia, kitaran siang dan malam, pencapaian, serta profil kekal.",
+  "name": "Remix WEREWOLF-THE-BROKEN-ROLES",
+  "description": "Imported from GitHub",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

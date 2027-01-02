@@ -23,6 +23,10 @@ import {
   LUCKY_WHEEL_TICKET_COST,
   MATCH_LOSS_STARS,
   MATCH_WIN_STARS,
+  ONLINE_ADV_FREE_CREATOR_WIN_DIAMONDS,
+  ONLINE_ADV_FREE_CREATOR_WIN_STARS,
+  ONLINE_ADV_FREE_PARTICIPANT_WIN_DIAMONDS,
+  ONLINE_ADV_FREE_PARTICIPANT_WIN_STARS,
   ONLINE_LOSS_STARS,
   ONLINE_WIN_STARS,
   POWER_UP_DEFS,
@@ -2979,11 +2983,26 @@ export function recordAssignedRoleHistory(userId: string, role: RoleId): void {
   persistStore();
 }
 
-// --- ONLINE MODE MATCH REWARD (+10 Star win, 0 Star loss, deduplicated per matchId) ---
+// --- ONLINE MODE MATCH REWARD (deduplicated per matchId) ---
+// - Basic Mode / Star Plan win: +10 Stars, 0 Diamonds
+// - Advanced Mode + Free Plan creator win: +30 Stars, +10 Diamonds
+// - Advanced Mode + Free Plan participant win: +20 Stars, +5 Diamonds
 export function recordOnlineGameOutcome(
   userId: string,
-  payload: { matchId: string; won: boolean; winningTeam: 'GOOD' | 'EVIL' | 'JOKER' },
-): { user: StoredUser; starsEarned: number; newlyUnlocked: AchievementProgress[]; duplicate: boolean } | null {
+  payload: {
+    matchId: string;
+    won: boolean;
+    winningTeam: 'GOOD' | 'EVIL' | 'JOKER' | 'COPIER';
+    gameMode?: 'BASIC' | 'ADVANCED';
+    isRoomCreator?: boolean;
+  },
+): {
+  user: StoredUser;
+  starsEarned: number;
+  diamondsEarned: number;
+  newlyUnlocked: AchievementProgress[];
+  duplicate: boolean;
+} | null {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
   if (!user) return null;
@@ -2993,6 +3012,7 @@ export function recordOnlineGameOutcome(
     return {
       user,
       starsEarned: 0,
+      diamondsEarned: 0,
       newlyUnlocked: [],
       duplicate: true,
     };
@@ -3003,17 +3023,43 @@ export function recordOnlineGameOutcome(
     user.processedGameIds = user.processedGameIds.slice(-200);
   }
 
-  const starsEarned = payload.won ? ONLINE_WIN_STARS : ONLINE_LOSS_STARS;
+  const isAdvFreeWin = payload.won && payload.gameMode === 'ADVANCED' && user.plan === 'FREE';
+  const starsEarned = !payload.won
+    ? ONLINE_LOSS_STARS
+    : isAdvFreeWin
+      ? payload.isRoomCreator
+        ? ONLINE_ADV_FREE_CREATOR_WIN_STARS
+        : ONLINE_ADV_FREE_PARTICIPANT_WIN_STARS
+      : ONLINE_WIN_STARS;
+  const diamondsEarned = !payload.won
+    ? 0
+    : isAdvFreeWin
+      ? payload.isRoomCreator
+        ? ONLINE_ADV_FREE_CREATOR_WIN_DIAMONDS
+        : ONLINE_ADV_FREE_PARTICIPANT_WIN_DIAMONDS
+      : 0;
+
   user.totalGames += 1;
   incrementTaskMetric(user, 'GAMES_PLAYED', 1);
   if (payload.won) {
     user.wins += 1;
     addStars(user, starsEarned);
+    if (diamondsEarned > 0) {
+      addEarnedDiamonds(user, diamondsEarned);
+    }
     incrementTaskMetric(user, 'GAMES_WON', 1);
     if (payload.winningTeam === 'GOOD') user.winsByTeam.good += 1;
     if (payload.winningTeam === 'EVIL') user.winsByTeam.evil += 1;
     if (payload.winningTeam === 'JOKER') user.winsByTeam.neutral += 1;
-    logTx(user, 'ONLINE_MATCH_WIN', 'Ganjaran kemenangan Mod Dalam Talian.', { stars: starsEarned });
+    const desc = isAdvFreeWin
+      ? payload.isRoomCreator
+        ? 'Ganjaran kemenangan Mod Lanjutan Dalam Talian (Pencipta Bilik · Pelan Percuma).'
+        : 'Ganjaran kemenangan Mod Lanjutan Dalam Talian (Peserta · Pelan Percuma).'
+      : 'Ganjaran kemenangan Mod Dalam Talian.';
+    logTx(user, 'ONLINE_MATCH_WIN', desc, {
+      stars: starsEarned,
+      ...(diamondsEarned > 0 ? { diamonds: diamondsEarned } : {}),
+    });
   } else {
     user.losses += 1;
   }
@@ -3041,7 +3087,7 @@ export function recordOnlineGameOutcome(
   }
 
   persistStore();
-  return { user, starsEarned, newlyUnlocked, duplicate: false };
+  return { user, starsEarned, diamondsEarned, newlyUnlocked, duplicate: false };
 }
 
 // --- CHAT MODERATION VIOLATIONS (WARNING 1/3 -> 2/3 -> 3/3 + BAN) & APPEALS ---

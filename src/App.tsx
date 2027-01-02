@@ -42,6 +42,8 @@ import { LuckyWheelScreen } from './components/LuckyWheelScreen.tsx';
 import { RoleCharactersScreen } from './components/RoleCharactersScreen.tsx';
 import { BoxesScreen } from './components/BoxesScreen.tsx';
 import { GameBoard } from './components/GameBoard.tsx';
+import { OnlineModeMenu } from './components/OnlineModeMenu.tsx';
+import { OnlineAdvancedLobbyScreen } from './components/OnlineAdvancedLobbyScreen.tsx';
 import { OnlineLobbyScreen } from './components/OnlineLobbyScreen.tsx';
 import { OnlineWaitingRoom } from './components/OnlineWaitingRoom.tsx';
 import { OnlineGameScreen } from './components/OnlineGameScreen.tsx';
@@ -58,7 +60,9 @@ type AppScreen =
   | 'ADVANCED_GAME_SETUP'
   | 'GAME_LOADING'
   | 'GAMEPLAY'
+  | 'ONLINE_MODE_SELECT'
   | 'ONLINE_LOBBY'
+  | 'ONLINE_ADVANCED_LOBBY'
   | 'ONLINE_ROOM'
   | 'SHOP'
   | 'AVATAR_SHOP'
@@ -223,19 +227,49 @@ export default function App() {
         setOnlineSnapshot(ev.snapshot);
         setOnlineError(null);
         setScreen((prev) =>
-          prev === 'ONLINE_LOBBY' || prev === 'ONLINE_ROOM' || prev === 'MODE_SELECT'
+          prev === 'ONLINE_LOBBY' ||
+          prev === 'ONLINE_ADVANCED_LOBBY' ||
+          prev === 'ONLINE_ROOM' ||
+          prev === 'ONLINE_MODE_SELECT' ||
+          prev === 'MODE_SELECT'
             ? 'ONLINE_ROOM'
             : prev,
         );
       } else if (ev.type === 'room:left') {
         setOnlineSnapshot(null);
-        setScreen((prev) => (prev === 'ONLINE_ROOM' ? 'ONLINE_LOBBY' : prev));
+        setScreen((prev) => (prev === 'ONLINE_ROOM' ? 'ONLINE_MODE_SELECT' : prev));
       } else if (ev.type === 'chat:message') {
         setOnlineSnapshot((prev) => {
           if (!prev) return prev;
-          if (prev.allowedChatChannel !== ev.message.channel) return prev;
-          if (prev.chatMessages.some((m) => m.id === ev.message.id)) return prev;
-          return { ...prev, chatMessages: [...prev.chatMessages, ev.message].slice(-100) };
+          const msg = ev.message;
+          if (msg.channel === 'LOBBY') {
+            if (prev.lobbyChatMessages.some((m) => m.id === msg.id)) return prev;
+            const lobbyChatMessages = [...prev.lobbyChatMessages, msg].slice(-100);
+            return {
+              ...prev,
+              lobbyChatMessages,
+              chatMessages: prev.allowedChatChannel === 'LOBBY' ? lobbyChatMessages : prev.chatMessages,
+            };
+          }
+          if (msg.channel === 'ALIVE') {
+            if (!prev.canReadLivingChat) return prev;
+            if (prev.livingChatMessages.some((m) => m.id === msg.id)) return prev;
+            const livingChatMessages = [...prev.livingChatMessages, msg].slice(-120);
+            return {
+              ...prev,
+              livingChatMessages,
+              chatMessages: prev.allowedChatChannel === 'ALIVE' ? livingChatMessages : prev.chatMessages,
+            };
+          }
+          // DEAD chat: strictly append only if viewer is authorized (dead)
+          if (!prev.canReadDeadChat) return prev;
+          if (prev.deadChatMessages.some((m) => m.id === msg.id)) return prev;
+          const deadChatMessages = [...prev.deadChatMessages, msg].slice(-120);
+          return {
+            ...prev,
+            deadChatMessages,
+            chatMessages: prev.allowedChatChannel === 'DEAD' ? deadChatMessages : prev.chatMessages,
+          };
         });
       } else if (ev.type === 'user:updated') {
         setUser(ev.user);
@@ -678,7 +712,7 @@ export default function App() {
             setWarningBanner(null);
             onlineWs.connect();
             refreshOnlineData();
-            setScreen(onlineSnapshot ? 'ONLINE_ROOM' : 'ONLINE_LOBBY');
+            setScreen(onlineSnapshot ? 'ONLINE_ROOM' : 'ONLINE_MODE_SELECT');
           }}
           onOpenTutorial={() => {
             setPendingModeAfterTutorial(false);
@@ -687,18 +721,50 @@ export default function App() {
         />
       )}
 
-      {screen === 'ONLINE_LOBBY' && (
-        <OnlineLobbyScreen
-          user={user}
-          rooms={onlineRooms}
-          connected={wsConnected}
-          serverInfo={serverInfo}
-          wsServerId={wsServerId}
-          busyAction={onlineActionBusy}
+      {screen === 'ONLINE_MODE_SELECT' && (
+        <OnlineModeMenu
+          lang={lang}
           onBack={() => {
             onlineWs.disconnect();
             setScreen('MODE_SELECT');
           }}
+          onSelectBasic={() => {
+            setOnlineError(null);
+            refreshOnlineData();
+            setScreen('ONLINE_LOBBY');
+          }}
+          onSelectAdvanced={() => {
+            setOnlineError(null);
+            refreshOnlineData();
+            setScreen('ONLINE_ADVANCED_LOBBY');
+          }}
+        />
+      )}
+
+      {screen === 'ONLINE_ADVANCED_LOBBY' && (
+        <OnlineAdvancedLobbyScreen
+          lang={lang}
+          user={user}
+          rooms={onlineRooms}
+          connected={wsConnected}
+          error={onlineError}
+          onRefresh={refreshOnlineData}
+          onCreateRoom={handleOnlineCreateRoom}
+          onJoinRoom={handleOnlineJoinRoom}
+          onJoinByCode={handleOnlineJoinByCode}
+          onBack={() => setScreen('ONLINE_MODE_SELECT')}
+        />
+      )}
+
+      {screen === 'ONLINE_LOBBY' && (
+        <OnlineLobbyScreen
+          user={user}
+          rooms={onlineRooms.filter((r) => r.gameMode === 'BASIC')}
+          connected={wsConnected}
+          serverInfo={serverInfo}
+          wsServerId={wsServerId}
+          busyAction={onlineActionBusy}
+          onBack={() => setScreen('ONLINE_MODE_SELECT')}
           onRefreshRooms={refreshOnlineData}
           onCreateRoom={handleOnlineCreateRoom}
           onJoinRoom={handleOnlineJoinRoom}
@@ -715,43 +781,48 @@ export default function App() {
           <OnlineWaitingRoom
             user={user}
             snapshot={onlineSnapshot}
+            lang={lang}
             serverId={wsServerId ?? serverInfo?.serverId ?? null}
             warningBanner={warningBanner}
             onDismissWarning={() => setWarningBanner(null)}
             errorMsg={onlineError}
             onClearError={() => setOnlineError(null)}
             onLeave={() => {
+              const target = onlineSnapshot.gameMode === 'ADVANCED' ? 'ONLINE_ADVANCED_LOBBY' : 'ONLINE_LOBBY';
               onlineWs.leaveRoom();
               setOnlineSnapshot(null);
               setOnlineError(null);
-              setScreen('ONLINE_LOBBY');
+              setScreen(target);
               refreshOnlineData();
             }}
             onStartGame={() => onlineWs.startGame()}
             onUpdateSettings={(s) => onlineWs.updateRoomSettings(s)}
-            onSendChat={(text) => onlineWs.sendChat(text)}
+            onSendChat={(text) => onlineWs.sendChat(text, 'LOBBY')}
           />
         ) : (
           <OnlineGameScreen
             user={user}
             snapshot={onlineSnapshot}
+            lang={lang}
             warningBanner={warningBanner}
             onDismissWarning={() => setWarningBanner(null)}
             errorMsg={onlineError}
             onClearError={() => setOnlineError(null)}
             onNightAction={(payload) => onlineWs.sendNightAction(payload)}
+            onJudgeAction={(payload) => onlineWs.sendJudgeAction(payload)}
             onVote={(targetId) => onlineWs.sendVote(targetId)}
-            onSendChat={(text) => onlineWs.sendChat(text)}
+            onSendChat={(text, channel) => onlineWs.sendChat(text, channel)}
             onStayInRoom={() => onlineWs.stayInRoom()}
             onReturnLobby={() => onlineWs.returnToLobby()}
             onLeaveRoom={() => {
+              const target = onlineSnapshot.gameMode === 'ADVANCED' ? 'ONLINE_ADVANCED_LOBBY' : 'ONLINE_LOBBY';
               onlineWs.leaveRoom();
               setOnlineSnapshot(null);
               setOnlineError(null);
-              setScreen('ONLINE_LOBBY');
+              setScreen(target);
               refreshOnlineData();
             }}
-            onOpenGuidebook={(book) => setActiveBook(book)}
+            onOpenGuidebook={(book) => setActiveBook(book === 'ADVANCED' ? 'INTERACTIONS' : 'ROLES')}
           />
         )
       )}

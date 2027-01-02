@@ -76,7 +76,7 @@ export function OnlineLobbyScreen({
   onClearError,
 }: OnlineLobbyScreenProps) {
   const [roomType, setRoomType] = useState<OnlineRoomType>('HUMANS_ONLY');
-  const [gameMode, setGameMode] = useState<OnlineGameMode>('NORMAL');
+  const [gameMode] = useState<OnlineGameMode>('BASIC');
   const [maxPlayers, setMaxPlayers] = useState<number>(6);
   const [isPublic, setIsPublic] = useState<boolean>(true);
   const [joinCode, setJoinCode] = useState('');
@@ -419,35 +419,12 @@ export function OnlineLobbyScreen({
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
                 Mod Permainan
               </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setGameMode('NORMAL')}
-                  className={`py-2.5 px-3 rounded-lg border text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    gameMode === 'NORMAL'
-                      ? 'border-emerald-500/70 bg-emerald-950/50 text-emerald-200'
-                      : 'border-zinc-700/70 bg-zinc-900/60 text-zinc-400 hover:border-zinc-500'
-                  }`}
-                >
-                  NORMAL (1 Killer)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGameMode('CRAZY')}
-                  className={`py-2.5 px-3 rounded-lg border text-xs font-bold uppercase tracking-wider transition cursor-pointer ${
-                    gameMode === 'CRAZY'
-                      ? 'border-red-500/80 bg-red-950/60 text-red-200'
-                      : 'border-zinc-700/70 bg-zinc-900/60 text-zinc-400 hover:border-zinc-500'
-                  }`}
-                >
-                  CRAZY (2 Killers)
-                </button>
+              <div className="rounded-lg border border-emerald-500/50 bg-emerald-950/35 px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-emerald-200">
+                BASIC ROLES (1 Killer · 6 Peranan Asas)
               </div>
-              {gameMode === 'CRAZY' && (
-                <p className="mt-1.5 text-[11px] text-red-300/90">
-                  Good Team mesti menyingkirkan kedua-dua Pembunuh untuk menang!
-                </p>
-              )}
+              <p className="mt-1.5 text-[11px] text-emerald-200/80">
+                Mod Dalam Talian Asas diselaraskan dengan peraturan terkini (Pembunuh, Doktor, Detektif, Peramal, Penduduk &amp; Joker).
+              </p>
             </div>
 
             {/* Total Players */}
@@ -594,8 +571,8 @@ export function OnlineLobbyScreen({
                         </span>
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
-                            room.gameMode === 'CRAZY'
-                              ? 'border-red-500/50 bg-red-950/60 text-red-200'
+                            room.gameMode === 'ADVANCED'
+                              ? 'border-violet-500/50 bg-violet-950/60 text-violet-200'
                               : 'border-emerald-500/40 bg-emerald-950/50 text-emerald-200'
                           }`}
                         >

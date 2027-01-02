@@ -14,17 +14,26 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  ONLINE_ADV_MAX_PLAYERS,
   ONLINE_MAX_PLAYERS,
   ONLINE_MIN_PLAYERS,
+  getOnlineAdvancedMinPlayers,
   type OnlineGameMode,
   type OnlineRoomSnapshot,
 } from '../shared/onlineTypes.ts';
-import type { PublicUserProfile } from '../shared/types.ts';
+import {
+  ADVANCED_ROLES_INFO,
+  type AdvancedRoleId,
+  type LanguageCode,
+  type PublicUserProfile,
+} from '../shared/types.ts';
 import { copyTextSafely } from '../utils/serverConfig.ts';
+import { OnlineVoiceBar } from './OnlineVoiceBar.tsx';
 
 interface OnlineWaitingRoomProps {
   user: PublicUserProfile;
   snapshot: OnlineRoomSnapshot;
+  lang?: LanguageCode;
   serverId?: string | null;
   warningBanner: { label: string; reason: string; banned: boolean } | null;
   onDismissWarning: () => void;
@@ -32,13 +41,19 @@ interface OnlineWaitingRoomProps {
   onClearError?: () => void;
   onLeave: () => void;
   onStartGame: () => void;
-  onUpdateSettings: (s: { gameMode?: OnlineGameMode; maxPlayers?: number; isPublic?: boolean }) => void;
+  onUpdateSettings: (s: {
+    gameMode?: OnlineGameMode;
+    maxPlayers?: number;
+    isPublic?: boolean;
+    selectedAdvancedRoles?: AdvancedRoleId[];
+  }) => void;
   onSendChat: (text: string) => void;
 }
 
 export function OnlineWaitingRoom({
   user,
   snapshot,
+  lang = 'ms',
   serverId,
   warningBanner,
   onDismissWarning,
@@ -106,10 +121,16 @@ export function OnlineWaitingRoom({
             <span className="text-zinc-600">•</span>
             <span
               className={`font-bold uppercase ${
-                snapshot.gameMode === 'CRAZY' ? 'text-red-300' : 'text-emerald-300'
+                snapshot.gameMode === 'ADVANCED' ? 'text-violet-300' : 'text-emerald-300'
               }`}
             >
-              {snapshot.gameMode === 'CRAZY' ? 'CRAZY (2 Killers)' : 'NORMAL (1 Killer)'}
+              {snapshot.gameMode === 'ADVANCED'
+                ? lang === 'en'
+                  ? `ADVANCED (${6 + snapshot.selectedAdvancedRoles.length} Roles)`
+                  : `LANJUTAN (${6 + snapshot.selectedAdvancedRoles.length} Peranan)`
+                : lang === 'en'
+                  ? 'BASIC (6 Roles)'
+                  : 'ASAS (6 Peranan)'}
             </span>
             <span className="text-zinc-600">•</span>
             <span className="text-violet-300 font-semibold">
@@ -263,26 +284,46 @@ export function OnlineWaitingRoom({
             {snapshot.isHost ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Mod:</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings({
-                          gameMode: snapshot.gameMode === 'NORMAL' ? 'CRAZY' : 'NORMAL',
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 text-xs font-bold text-amber-200 hover:border-amber-500/60 cursor-pointer"
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+                      {lang === 'en' ? 'Mode:' : 'Mod:'}
+                    </span>
+                    <span
+                      className={`px-3 py-1 rounded-lg border text-xs font-bold ${
+                        snapshot.gameMode === 'ADVANCED'
+                          ? 'border-violet-500/50 bg-violet-950/50 text-violet-200'
+                          : 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200'
+                      }`}
                     >
-                      {snapshot.gameMode} (Tukar)
-                    </button>
+                      {snapshot.gameMode}
+                    </span>
+                    {snapshot.gameMode === 'ADVANCED' && snapshot.selectedAdvancedRoles.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {snapshot.selectedAdvancedRoles.map((rid) => (
+                          <span
+                            key={rid}
+                            className="px-2 py-0.5 rounded bg-zinc-900 border border-violet-500/30 text-[10px] text-violet-200"
+                          >
+                            {ADVANCED_ROLES_INFO[rid]?.name || rid}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">Slot:</span>
                     <button
                       type="button"
-                      disabled={snapshot.maxPlayers <= Math.max(ONLINE_MIN_PLAYERS, snapshot.humanCount)}
+                      disabled={
+                        snapshot.maxPlayers <=
+                        Math.max(
+                          snapshot.gameMode === 'ADVANCED'
+                            ? getOnlineAdvancedMinPlayers(snapshot.selectedAdvancedRoles)
+                            : ONLINE_MIN_PLAYERS,
+                          snapshot.humanCount,
+                        )
+                      }
                       onClick={() => onUpdateSettings({ maxPlayers: snapshot.maxPlayers - 1 })}
                       className="w-7 h-7 rounded bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold disabled:opacity-40 cursor-pointer"
                     >
@@ -293,7 +334,10 @@ export function OnlineWaitingRoom({
                     </span>
                     <button
                       type="button"
-                      disabled={snapshot.maxPlayers >= ONLINE_MAX_PLAYERS}
+                      disabled={
+                        snapshot.maxPlayers >=
+                        (snapshot.gameMode === 'ADVANCED' ? ONLINE_ADV_MAX_PLAYERS : ONLINE_MAX_PLAYERS)
+                      }
                       onClick={() => onUpdateSettings({ maxPlayers: snapshot.maxPlayers + 1 })}
                       className="w-7 h-7 rounded bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold disabled:opacity-40 cursor-pointer"
                     >
@@ -338,8 +382,17 @@ export function OnlineWaitingRoom({
               LOBBY CHAT
             </h2>
             <span className="text-[10px] font-semibold text-zinc-400">
-              Manusia Sahaja · Moderasi Aktif
+              {lang === 'en' ? 'Humans Only · Moderated' : 'Manusia Sahaja · Moderasi Aktif'}
             </span>
+          </div>
+
+          <div className="mb-3">
+            <OnlineVoiceBar
+              lang={lang}
+              mySeatId={snapshot.myPlayerId}
+              permissions={snapshot.myVoicePermissions}
+              participants={snapshot.voiceParticipants}
+            />
           </div>
 
           <div ref={chatContainerRef} className="flex-1 overflow-y-auto space-y-2.5 pr-1">

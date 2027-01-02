@@ -1,11 +1,14 @@
 import type {
+  ChatChannel,
   OnlineChatMessage,
   OnlineGameMode,
   OnlineRoomCreateInput,
   OnlineRoomSnapshot,
   OnlineRoomSummary,
+  OnlineVoiceParticipant,
+  OnlineVoicePermissions,
 } from '../shared/onlineTypes.ts';
-import type { PublicUserProfile } from '../shared/types.ts';
+import type { AdvancedRoleId, PublicUserProfile } from '../shared/types.ts';
 import { getAuthToken } from './api.ts';
 import { buildWsUrl } from './serverConfig.ts';
 
@@ -16,6 +19,28 @@ export type OnlineWsEvent =
   | { type: 'room:state'; snapshot: OnlineRoomSnapshot }
   | { type: 'room:left' }
   | { type: 'chat:message'; message: OnlineChatMessage }
+  | {
+      type: 'voice:permissions';
+      roomId: string;
+      mySeatId: string;
+      permissions: OnlineVoicePermissions;
+      participants: OnlineVoiceParticipant[];
+    }
+  | {
+      type: 'voice:signal';
+      roomId: string;
+      fromSeatId: string;
+      signal: unknown;
+      senderAllowedToSendAudio: boolean;
+      mode: 'sendrecv' | 'sendonly' | 'recvonly';
+    }
+  | {
+      type: 'voice:state';
+      roomId: string;
+      seatId: string;
+      speaking: boolean;
+      muted: boolean;
+    }
   | { type: 'user:updated'; user: PublicUserProfile }
   | { type: 'moderation:warning'; label: string; warnings: number; banned: boolean; reason: string }
   | { type: 'moderation:banned'; message: string }
@@ -153,7 +178,6 @@ class OnlineWsClient {
     return true;
   }
 
-  // Typed actions
   requestRooms() {
     return this.send({ type: 'rooms:get' }, true);
   }
@@ -179,7 +203,12 @@ class OnlineWsClient {
     return this.send({ type: 'room:leave' });
   }
 
-  updateRoomSettings(settings: { gameMode?: OnlineGameMode; maxPlayers?: number; isPublic?: boolean }) {
+  updateRoomSettings(settings: {
+    gameMode?: OnlineGameMode;
+    maxPlayers?: number;
+    isPublic?: boolean;
+    selectedAdvancedRoles?: AdvancedRoleId[];
+  }) {
     return this.send({ type: 'room:update-settings', ...settings });
   }
 
@@ -187,16 +216,25 @@ class OnlineWsClient {
     return this.send({ type: 'game:start' });
   }
 
-  sendNightAction(payload: { skip?: boolean; targetId?: string | null }) {
+  sendNightAction(payload: {
+    skip?: boolean;
+    targetId?: string | null;
+    wantsPredict?: boolean;
+    predictedTeam?: 'EVIL' | 'NEUTRAL' | null;
+  }) {
     return this.send({ type: 'game:night-action', ...payload });
+  }
+
+  sendJudgeAction(payload: { action: 'DECLINE' | 'JUDGE' | 'TIEBREAK'; targetId?: string | null }) {
+    return this.send({ type: 'judge:action', ...payload });
   }
 
   sendVote(targetId: string) {
     return this.send({ type: 'game:vote', targetId });
   }
 
-  sendChat(text: string) {
-    return this.send({ type: 'chat:send', text });
+  sendChat(text: string, channel?: ChatChannel) {
+    return this.send({ type: 'chat:send', text, channel });
   }
 
   stayInRoom() {
@@ -205,6 +243,27 @@ class OnlineWsClient {
 
   returnToLobby() {
     return this.send({ type: 'room:return-lobby' });
+  }
+
+  // Real-time WebRTC Voice Signalling
+  sendVoiceJoin() {
+    return this.send({ type: 'voice:join' }, true);
+  }
+
+  sendVoiceLeave() {
+    return this.send({ type: 'voice:leave' }, true);
+  }
+
+  sendVoiceMute(muted: boolean) {
+    return this.send({ type: 'voice:mute', muted }, true);
+  }
+
+  sendVoiceSpeaking(speaking: boolean) {
+    return this.send({ type: 'voice:speaking', speaking }, true);
+  }
+
+  sendVoiceSignal(targetSeatId: string, signal: unknown) {
+    return this.send({ type: 'voice:signal', targetSeatId, signal }, true);
   }
 }
 

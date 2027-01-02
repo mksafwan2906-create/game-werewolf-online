@@ -14,8 +14,12 @@ export type AvatarRarity = 'COMMON' | 'GOOD' | 'RARE' | 'LEGEND' | 'MYTHIC' | 'S
 
 export const MATCH_WIN_STARS = 3; // Mod Luar Talian
 export const MATCH_LOSS_STARS = 0; // Mod Luar Talian
-export const ONLINE_WIN_STARS = 10; // Mod Dalam Talian
+export const ONLINE_WIN_STARS = 10; // Mod Dalam Talian (Basic & Star Plan)
 export const ONLINE_LOSS_STARS = 0; // Mod Dalam Talian
+export const ONLINE_ADV_FREE_CREATOR_WIN_STARS = 30;
+export const ONLINE_ADV_FREE_CREATOR_WIN_DIAMONDS = 10;
+export const ONLINE_ADV_FREE_PARTICIPANT_WIN_STARS = 20;
+export const ONLINE_ADV_FREE_PARTICIPANT_WIN_DIAMONDS = 5;
 
 export const BASE_ROLE_PROBABILITY = 16.5;
 export const FIRST_UPGRADE_PROBABILITY = 20;

@@ -864,14 +864,18 @@ async function startServer(): Promise<void> {
 
   app.post('/api/online/rooms', requireAuth, (req: AuthedRequest, res: Response) => {
     const roomType = req.body?.roomType === 'HUMANS_AND_BOTS' ? 'HUMANS_AND_BOTS' : 'HUMANS_ONLY';
-    const gameMode = req.body?.gameMode === 'CRAZY' ? 'CRAZY' : 'NORMAL';
-    const maxPlayers = Number(req.body?.maxPlayers ?? 6);
+    const gameMode = req.body?.gameMode === 'ADVANCED' ? 'ADVANCED' : 'BASIC';
+    const maxPlayers = Number(req.body?.maxPlayers ?? (gameMode === 'ADVANCED' ? 7 : 6));
     const isPublic = req.body?.isPublic !== false;
+    const selectedAdvancedRoles = Array.isArray(req.body?.selectedAdvancedRoles)
+      ? req.body.selectedAdvancedRoles
+      : [];
     const outcome = createOnlineRoomForUser(req.authUser!.id, {
       roomType,
       gameMode,
       maxPlayers,
       isPublic,
+      selectedAdvancedRoles,
     });
     if (!outcome.ok) {
       res.status(outcome.status).json({ error: outcome.error });
